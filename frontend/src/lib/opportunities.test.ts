@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { OPPORTUNITY_CATEGORIES, candidateTitleForReview, candidateStatusLabel } from "./opportunities.ts";
+
+const frontendRoot = new URL("../../", import.meta.url);
+
+test("opportunity categories expose the eight stable section keys and labels", () => {
+  assert.deepEqual(OPPORTUNITY_CATEGORIES, [
+    { id: "internships", label: "Internships" },
+    { id: "fellowships", label: "Fellowships" },
+    { id: "phd", label: "PhD" },
+    { id: "masters", label: "Master's" },
+    { id: "work", label: "Work" },
+    { id: "cdi", label: "CDI" },
+    { id: "free_online_courses", label: "Free online courses" },
+    { id: "scholarships", label: "Scholarships" },
+  ]);
+});
+
+test("unknown candidate fields remain clearly marked for human review", () => {
+  assert.equal(candidateTitleForReview(null), "Untitled opportunity — review needed");
+  assert.equal(candidateStatusLabel("needs_review"), "Pending review");
+  assert.equal(candidateStatusLabel("failed"), "Processing failed · try again");
+});
+
+test("review statuses clearly distinguish approval, rejection, duplicate merge, and promotion", () => {
+  assert.equal(candidateStatusLabel("processed"), "Processed · review needed");
+  assert.equal(candidateStatusLabel("approved"), "Approved · ready to promote");
+  assert.equal(candidateStatusLabel("rejected"), "Rejected");
+  assert.equal(candidateStatusLabel("duplicate"), "Merged duplicate");
+  assert.equal(candidateStatusLabel("promoted"), "Added to opportunities");
+});
+
+test("opportunities page and API keep paste intake accessible and non-fetching", async () => {
+  const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
+  const api = await readFile(new URL("./api.ts", import.meta.url), "utf8");
+  assert.match(page, /aria-label="Paste opportunity announcements"/);
+  assert.match(page, /aria-live="polite"/);
+  assert.match(page, /role="alert"/);
+  assert.match(page, /getOpportunityCategories/);
+  assert.match(page, /createOpportunityIngestionBatch/);
+  assert.match(page, /index < 10 && hasMore/);
+  assert.match(page, /result\.has_more && result\.processed_count > 0/);
+  assert.match(page, /Process candidates/);
+  assert.match(page, /Show original pasted excerpt/);
+  assert.match(page, /Edit details/);
+  assert.match(page, /Add to opportunities/);
+  assert.match(api, /merge-duplicate/);
+  assert.match(api, /promoteOpportunityItem/);
+  assert.match(api, /Idempotency-Key/);
+  assert.doesNotMatch(page, /<a\b[^>]*href=\{url\}/i);
+});

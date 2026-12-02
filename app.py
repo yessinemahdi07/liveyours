@@ -2,8 +2,11 @@ import os
 import json
 import re
 import hmac
+import hashlib
+import ipaddress
 import math
 import secrets
+import uuid
 import threading
 import time
 import psycopg2
@@ -15,7 +18,31 @@ from urllib.parse import urlparse
 from werkzeug.utils import secure_filename
 from migrations import run_migrations
 from liveyours.documents import DocumentLimits, extract_document_text as _extract_document_text, select_document_excerpt, sample_document_text
-from liveyours.ai.providers import has_provider_key, request_completion
+from liveyours.ai.providers import account_id_is_valid, has_provider_key, request_completion
+from liveyours.opportunities import (
+    MAX_CANDIDATES,
+    OpportunityInputError,
+    ingestion_request_hash,
+    segment_opportunities,
+    validate_ingestion_payload,
+)
+from liveyours.opportunity_processing import (
+    EXTRACTION_SCHEMA_VERSION,
+    OpportunityExtractionError,
+    find_possible_duplicate,
+    process_candidate_text,
+    validate_extracted_opportunity,
+)
+from liveyours.candidate_intelligence import (
+    build_roadmap,
+    estimate_competitiveness,
+    evaluate_eligibility,
+    profile_completeness,
+    validate_profile,
+    validate_requirements,
+)
+from liveyours.login_throttle import LoginAttemptLimiter, settings_from_environment
+from liveyours.env_check import session_secret_is_adequate
 
 load_dotenv()
 app = Flask(__name__, static_folder='frontend/dist')
@@ -37,15 +64,19 @@ app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
 APP_USERNAME = os.environ.get("APP_USERNAME", "liveyours")
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 SESSION_SECRET_KEY = os.environ.get("SESSION_SECRET_KEY", "")
-LOGIN_FAILURE_LIMIT = 10
-LOGIN_FAILURE_WINDOW_SECONDS = 300
-_login_failures: list[float] = []
-_login_failures_lock = threading.Lock()
+_LOGIN_THROTTLE_SETTINGS, LOGIN_THROTTLE_CONFIG_ERRORS = settings_from_environment()
+LOGIN_FAILURE_LIMIT = _LOGIN_THROTTLE_SETTINGS.limit
+LOGIN_FAILURE_WINDOW_SECONDS = _LOGIN_THROTTLE_SETTINGS.window_seconds
+LOGIN_FAILURE_MAX_CLIENTS = _LOGIN_THROTTLE_SETTINGS.max_clients
+RENDER_DEPLOYMENT = os.environ.get("RENDER") == "true"
+_LOGIN_THROTTLER = LoginAttemptLimiter(_LOGIN_THROTTLE_SETTINGS)
 CLOUD_AI_FALLBACK = os.environ.get("CLOUD_AI_FALLBACK", "false").lower() in ("1", "true", "yes")
 if os.environ.get("RENDER") == "true" and not APP_PASSWORD:
     raise RuntimeError("APP_PASSWORD must be configured before deploying LiveYours on Render")
 if os.environ.get("RENDER") == "true" and not SESSION_SECRET_KEY:
     raise RuntimeError("SESSION_SECRET_KEY must be configured before deploying LiveYours on Render")
+if RENDER_DEPLOYMENT and not session_secret_is_adequate(SESSION_SECRET_KEY):
+    raise RuntimeError("SESSION_SECRET_KEY must contain at least 32 characters before deploying LiveYours on Render")
 
 app.config.update(
     SECRET_KEY=SESSION_SECRET_KEY or secrets.token_urlsafe(48),
@@ -67,30 +98,43 @@ def request_is_local_development():
     )
 
 
-def login_attempt_is_throttled():
-    """Bound shared-account credential guessing for this single Gunicorn worker."""
-    now = time.monotonic()
-    with _login_failures_lock:
-        _login_failures[:] = [
-            attempt for attempt in _login_failures
-            if now - attempt < LOGIN_FAILURE_WINDOW_SECONDS
-        ]
-        return len(_login_failures) >= LOGIN_FAILURE_LIMIT
+def login_client_address():
+    """Use socket identity locally; on Render trust only its Cloudflare edge IP header."""
+    candidate = request.remote_addr or ""
+    if RENDER_DEPLOYMENT:
+        forwarded_client = request.headers.get("CF-Connecting-IP", "").strip()
+        try:
+            candidate = ipaddress.ip_address(forwarded_client).compressed
+        except ValueError:
+            pass
+    try:
+        return ipaddress.ip_address(candidate).compressed
+    except ValueError:
+        return "unknown"
 
 
-def record_login_failure():
-    now = time.monotonic()
-    with _login_failures_lock:
-        _login_failures[:] = [
-            attempt for attempt in _login_failures
-            if now - attempt < LOGIN_FAILURE_WINDOW_SECONDS
-        ]
-        _login_failures.append(now)
+def login_client_bucket_key(client_address: str | None = None) -> str:
+    address = client_address if client_address is not None else login_client_address()
+    signing_key = str(app.secret_key).encode("utf-8")
+    return hmac.new(signing_key, f"login-throttle:{address}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def clear_login_failures():
-    with _login_failures_lock:
-        _login_failures.clear()
+def login_attempt_retry_after(client_key: str | None = None) -> int | None:
+    key = client_key if client_key is not None else login_client_bucket_key()
+    return _LOGIN_THROTTLER.retry_after(key)
+
+
+def login_attempt_is_throttled(client_key: str | None = None) -> bool:
+    return login_attempt_retry_after(client_key) is not None
+
+
+def record_login_failure(client_key: str | None = None) -> None:
+    key = client_key if client_key is not None else login_client_bucket_key()
+    _LOGIN_THROTTLER.record_failure(key)
+
+
+def clear_login_failures(client_key: str | None = None) -> None:
+    _LOGIN_THROTTLER.clear(client_key)
 
 
 def request_is_authenticated():
@@ -100,14 +144,15 @@ def request_is_authenticated():
     authorization = request.authorization
     if authorization is None:
         return request_is_local_development()
-    if login_attempt_is_throttled():
+    client_key = login_client_bucket_key()
+    if login_attempt_is_throttled(client_key):
         return False
     username_ok = authorization is not None and hmac.compare_digest(authorization.username or "", APP_USERNAME)
     password_ok = authorization is not None and bool(APP_PASSWORD) and hmac.compare_digest(authorization.password or "", APP_PASSWORD)
     if username_ok and password_ok:
-        clear_login_failures()
+        clear_login_failures(client_key)
         return True
-    record_login_failure()
+    record_login_failure(client_key)
     return request_is_local_development()
 
 @app.before_request
@@ -146,18 +191,20 @@ def login():
     if not isinstance(username, str) or not isinstance(password, str):
         return jsonify({"error": "Enter your username and password."}), 400
 
-    if login_attempt_is_throttled():
-        return jsonify({"error": "Too many sign-in attempts. Wait five minutes and try again."}), 429, {
-            "Retry-After": str(LOGIN_FAILURE_WINDOW_SECONDS)
+    client_key = login_client_bucket_key()
+    retry_after = login_attempt_retry_after(client_key)
+    if retry_after is not None:
+        return jsonify({"error": "Too many sign-in attempts. Wait before trying again."}), 429, {
+            "Retry-After": str(retry_after)
         }
 
     username_ok = hmac.compare_digest(username, APP_USERNAME)
     password_ok = hmac.compare_digest(password, APP_PASSWORD)
     if not (username_ok and password_ok):
-        record_login_failure()
+        record_login_failure(client_key)
         return jsonify({"error": "That username or password is incorrect."}), 401
 
-    clear_login_failures()
+    clear_login_failures(client_key)
     session.clear()
     session.permanent = True
     session["authenticated"] = True
@@ -196,10 +243,26 @@ LLM7_URL = "https://api.llm7.io/v1/chat/completions"
 LLM7_MODEL = os.environ.get("LLM7_MODEL", "gpt-4o-mini-2024-07-18")
 GOOGLE_AI_STUDIO_API_KEY = os.environ.get("GOOGLE_AI_STUDIO_API_KEY", "")
 GOOGLE_AI_STUDIO_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-GOOGLE_AI_STUDIO_MODEL = os.environ.get("GOOGLE_AI_STUDIO_MODEL", "models/gemini-3.1-flash-lite")
+GOOGLE_AI_STUDIO_MODEL = os.environ.get("GOOGLE_AI_STUDIO_MODEL", "gemini-3.1-flash-lite")
+CLOUDFLARE_API_TOKEN = os.environ.get("CLOUDFLARE_API_TOKEN", "")
+CLOUDFLARE_ACCOUNT_ID = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "")
+CLOUDFLARE_MODEL = os.environ.get("CLOUDFLARE_MODEL", "").strip()
+CLOUDFLARE_AI_GATEWAY_ID = os.environ.get("CLOUDFLARE_AI_GATEWAY_ID", "")
+SAMBANOVA_API_KEY = os.environ.get("SAMBANOVA_API_KEY", "")
+SAMBANOVA_MODEL = os.environ.get("SAMBANOVA_MODEL", "")
+SAMBANOVA_BASE_URL = os.environ.get("SAMBANOVA_BASE_URL", "https://api.sambanova.ai/v1")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-20b")
+MISTRAL_API_KEY = os.environ.get("MISTRAL_API_KEY", "")
+MISTRAL_MODEL = os.environ.get("MISTRAL_MODEL", "mistral-small-latest")
+MISTRAL_BASE_URL = os.environ.get("MISTRAL_BASE_URL", "https://api.mistral.ai/v1")
+NVIDIA_NIM_API_KEY = os.environ.get("NVIDIA_NIM_API_KEY", "")
+NVIDIA_NIM_MODEL = os.environ.get("NVIDIA_NIM_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b")
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:4b")
 LIVEYOURS_COACH_PROFILE = os.environ.get("LIVEYOURS_COACH_PROFILE", "").strip()[:4000]
 
-def request_ai(payload, timeout=30, coach_profile_context=""):
+def request_ai(payload, timeout=30, coach_profile_context="", task="general_chat"):
     """Compatibility boundary between Flask routes and the provider service."""
     return request_completion(
         payload,
@@ -223,8 +286,25 @@ def request_ai(payload, timeout=30, coach_profile_context=""):
         google_ai_studio_key=GOOGLE_AI_STUDIO_API_KEY,
         google_ai_studio_url=GOOGLE_AI_STUDIO_URL,
         google_ai_studio_model=GOOGLE_AI_STUDIO_MODEL,
+        cloudflare_api_token=CLOUDFLARE_API_TOKEN,
+        cloudflare_account_id=CLOUDFLARE_ACCOUNT_ID,
+        cloudflare_model=CLOUDFLARE_MODEL,
+        cloudflare_ai_gateway_id=CLOUDFLARE_AI_GATEWAY_ID,
+        sambanova_api_key=SAMBANOVA_API_KEY,
+        sambanova_model=SAMBANOVA_MODEL,
+        sambanova_base_url=SAMBANOVA_BASE_URL,
+        groq_api_key=GROQ_API_KEY,
+        groq_model=GROQ_MODEL,
+        mistral_api_key=MISTRAL_API_KEY,
+        mistral_model=MISTRAL_MODEL,
+        mistral_base_url=MISTRAL_BASE_URL,
+        nvidia_api_key=NVIDIA_NIM_API_KEY,
+        nvidia_model=NVIDIA_NIM_MODEL,
+        ollama_base_url=OLLAMA_BASE_URL,
+        ollama_model=OLLAMA_MODEL,
         logger=app.logger,
         coach_profile_context=coach_profile_context,
+        task=task,
     )
 
 def ai_unavailable_message():
@@ -235,11 +315,17 @@ def ai_unavailable_message():
                 "Hosted AI is disabled. Render cannot reach OmniRoute at your PC's 127.0.0.1; "
                 "enable CLOUD_AI_FALLBACK and configure a cloud AI key in Render."
             )
-        hosted_keys = [GOOGLE_AI_STUDIO_API_KEY, OPENROUTER_API_KEY, LLM7_API_KEY]
-        if BYTEZ_ENABLED:
-            hosted_keys.append(BYTEZ_API_KEY)
-        if not any(map(has_provider_key, hosted_keys)):
-            providers = ["GOOGLE_AI_STUDIO_API_KEY", "OPENROUTER_API_KEY", "LLM7_API_KEY"]
+        cloud_configured = (
+            has_provider_key(CLOUDFLARE_API_TOKEN) and account_id_is_valid(CLOUDFLARE_ACCOUNT_ID) and bool(CLOUDFLARE_MODEL)
+            or has_provider_key(SAMBANOVA_API_KEY) and bool(SAMBANOVA_MODEL)
+            or has_provider_key(GROQ_API_KEY) and bool(GROQ_MODEL) and os.environ.get("AI_PROVIDER_GROQ_ENABLED", "true").lower() not in ("0", "false", "no", "off")
+            or has_provider_key(NVIDIA_NIM_API_KEY) and bool(NVIDIA_NIM_MODEL) and os.environ.get("AI_PROVIDER_NVIDIA_NIM_ENABLED", "true").lower() not in ("0", "false", "no", "off")
+            or has_provider_key(MISTRAL_API_KEY) and bool(MISTRAL_MODEL) and os.environ.get("AI_PROVIDER_MISTRAL_ENABLED", "false").lower() in ("1", "true", "yes")
+            or any(map(has_provider_key, (GOOGLE_AI_STUDIO_API_KEY, OPENROUTER_API_KEY, LLM7_API_KEY)))
+            or BYTEZ_ENABLED and has_provider_key(BYTEZ_API_KEY)
+        )
+        if not cloud_configured:
+            providers = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "SAMBANOVA_API_KEY", "SAMBANOVA_MODEL", "GROQ_API_KEY", "NVIDIA_NIM_API_KEY", "MISTRAL_API_KEY", "GOOGLE_AI_STUDIO_API_KEY", "OPENROUTER_API_KEY"]
             if BYTEZ_ENABLED:
                 providers.insert(2, "BYTEZ_API_KEY")
             return f"Hosted AI needs a valid {', '.join(providers)} in Render. Your logs are still saved."
@@ -327,6 +413,824 @@ def health_check():
 @app.route('/api/privacy', methods=['GET'])
 def privacy_settings():
     return jsonify({"cloud_ai_fallback": CLOUD_AI_FALLBACK, "ai_mode": "cloud-fallback" if CLOUD_AI_FALLBACK else "local-only"})
+
+
+def _ingestion_batch_response(cursor, batch_id):
+    cursor.execute(
+        """SELECT id, supplied_source_url, processing_status, total_detected_items,
+                  successful_items, failed_items, created_at, updated_at
+           FROM opportunity_ingestion_batches WHERE id = %s""",
+        (batch_id,),
+    )
+    batch = cursor.fetchone()
+    if not batch:
+        return None
+    cursor.execute(
+        """SELECT id, candidate_title, candidate_description, original_excerpt,
+                  associated_urls, candidate_classification, processing_status,
+                  error_code, resulting_opportunity_id, created_at, extracted_data,
+                  extraction_schema_version, provider_name, model_name,
+                  processing_attempts, last_processing_error,
+                  possible_duplicate_opportunity_id, processed_at, reviewed_at
+           FROM opportunity_ingestion_items WHERE batch_id = %s ORDER BY id""",
+        (batch_id,),
+    )
+    return {"batch": batch, "items": cursor.fetchall()}
+
+
+def _empty_candidate_profile():
+    return validate_profile({})
+
+
+def _candidate_profile_response(cursor):
+    cursor.execute("SELECT id, profile_version, profile_data, created_at FROM candidate_profile_versions ORDER BY profile_version DESC LIMIT 1")
+    row = cursor.fetchone()
+    if not row:
+        profile = _empty_candidate_profile()
+        return {"profile": profile, "profile_version": None, "created_at": None,
+                "completeness": profile_completeness(profile)}
+    profile = row["profile_data"]
+    return {"profile": profile, "profile_version": row["profile_version"],
+            "created_at": row["created_at"], "completeness": profile_completeness(profile)}
+
+
+@app.route('/api/candidate/profile', methods=['GET'])
+def get_candidate_profile():
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            return jsonify(_candidate_profile_response(cur))
+
+
+@app.route('/api/candidate/profile', methods=['PUT'])
+def save_candidate_profile():
+    payload = request.get_json(silent=True)
+    try:
+        profile = validate_profile(payload.get("profile") if isinstance(payload, dict) else None)
+        for evidence in profile["evidence"]:
+            if not evidence.get("id"):
+                evidence["id"] = str(uuid.uuid4())
+        evidence_ids = {item.get("id") for item in profile["evidence"] if isinstance(item.get("id"), str)}
+        for section in ("education", "skills", "certifications", "experience", "projects", "research", "languages", "publications", "portfolios", "documents"):
+            for claim in profile[section]:
+                refs = claim.get("evidence_ids", [])
+                if not isinstance(refs, list) or any(not isinstance(ref, str) or ref not in evidence_ids for ref in refs):
+                    raise ValueError("Profile claim references evidence that is not in the evidence portfolio.")
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(741205031)")
+                cur.execute("SELECT id, profile_version, profile_data FROM candidate_profile_versions ORDER BY profile_version DESC LIMIT 1")
+                previous = cur.fetchone()
+                if previous and previous["profile_data"] == profile:
+                    return jsonify({"profile": profile, "profile_version": previous["profile_version"], "replayed": True,
+                                    "completeness": profile_completeness(profile)})
+                version = (previous["profile_version"] if previous else 0) + 1
+                document_ids = [item["document_id"] for item in profile["evidence"] if item.get("document_id") is not None]
+                if document_ids:
+                    cur.execute("SELECT id FROM files WHERE id = ANY(%s) AND deleted_at IS NULL", (document_ids,))
+                    found_document_ids = {row["id"] for row in cur.fetchall()}
+                    if found_document_ids != set(document_ids):
+                        return jsonify({"error": "Evidence references a missing or deleted library document."}), 400
+                cur.execute("INSERT INTO candidate_profile_versions (profile_version, profile_data) VALUES (%s, %s::jsonb) RETURNING id, created_at",
+                            (version, json.dumps(profile)))
+                saved = cur.fetchone()
+                for evidence in profile["evidence"]:
+                    cur.execute("""INSERT INTO candidate_evidence
+                        (evidence_id, profile_version_id, evidence_type, title, evidence_date, verification_status, source, document_id)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                        (evidence["id"], saved["id"], evidence["evidence_type"], evidence["title"], evidence.get("date") or None,
+                         evidence["verification_status"], evidence.get("source"), evidence.get("document_id")))
+            conn.commit()
+        return jsonify({"profile": profile, "profile_version": version, "created_at": saved["created_at"],
+                        "replayed": False, "completeness": profile_completeness(profile)}), 201
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route('/api/candidate/profile/history', methods=['GET'])
+def get_candidate_profile_history():
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, profile_version, created_at FROM candidate_profile_versions ORDER BY profile_version DESC LIMIT 50")
+            return jsonify(cur.fetchall())
+
+
+def _fallback_opportunity_requirements(opportunity):
+    rows = []
+    if opportunity.get("level"):
+        rows.append({"type": "degree_level", "original_text": opportunity["level"],
+                     "normalized": {"level": opportunity["level"]}, "mandatory": None, "source_id": None})
+    if opportunity.get("field"):
+        rows.append({"type": "field_of_study", "original_text": opportunity["field"],
+                     "normalized": {"field": opportunity["field"]}, "mandatory": None, "source_id": None})
+    for key in ("eligibility_requirements", "requirements", "language_requirements"):
+        if opportunity.get(key):
+            rows.append({"type": "other", "original_text": opportunity[key], "normalized": {}, "mandatory": None, "source_id": None})
+    return rows
+
+
+@app.route('/api/opportunities/<int:opportunity_id>/requirements', methods=['GET'])
+def get_opportunity_requirements(opportunity_id):
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT opportunity_version FROM opportunities WHERE id = %s", (opportunity_id,))
+            opportunity = cur.fetchone()
+            if not opportunity:
+                return jsonify({"error": "Opportunity not found."}), 404
+            cur.execute("""SELECT requirement_type AS type, original_text, normalized_data AS normalized,
+                                 mandatory, source_id FROM opportunity_requirements
+                           WHERE opportunity_id = %s AND opportunity_version = %s ORDER BY id""",
+                        (opportunity_id, opportunity["opportunity_version"]))
+            rows = cur.fetchall()
+            return jsonify({"opportunity_version": opportunity["opportunity_version"],
+                            "requirements": rows if rows else _fallback_opportunity_requirements({**opportunity, **_opportunity_requirement_source_fields(cur, opportunity_id)})})
+
+
+def _opportunity_requirement_source_fields(cursor, opportunity_id):
+    cursor.execute("SELECT level, field, eligibility_requirements, requirements, language_requirements FROM opportunities WHERE id = %s", (opportunity_id,))
+    return cursor.fetchone() or {}
+
+
+@app.route('/api/opportunities/<int:opportunity_id>/requirements', methods=['PUT'])
+def save_opportunity_requirements(opportunity_id):
+    payload = request.get_json(silent=True)
+    try:
+        requirements = validate_requirements(payload.get("requirements") if isinstance(payload, dict) else None)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT opportunity_version FROM opportunities WHERE id = %s FOR UPDATE", (opportunity_id,))
+            row = cur.fetchone()
+            if not row:
+                return jsonify({"error": "Opportunity not found."}), 404
+            source_ids = [requirement["source_id"] for requirement in requirements if requirement["source_id"] is not None]
+            if source_ids:
+                cur.execute("SELECT id FROM opportunity_sources WHERE id = ANY(%s) AND opportunity_id = %s", (source_ids, opportunity_id))
+                if {item["id"] for item in cur.fetchall()} != set(source_ids):
+                    return jsonify({"error": "Requirement source reference does not belong to this opportunity."}), 400
+            cur.execute("UPDATE opportunities SET opportunity_version = opportunity_version + 1 WHERE id = %s RETURNING opportunity_version", (opportunity_id,))
+            version = cur.fetchone()["opportunity_version"]
+            cur.execute("DELETE FROM opportunity_requirements WHERE opportunity_id = %s AND opportunity_version = %s", (opportunity_id, version))
+            for requirement in requirements:
+                cur.execute("""INSERT INTO opportunity_requirements
+                    (opportunity_id, opportunity_version, requirement_type, original_text, normalized_data, mandatory, source_id)
+                    VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s)""",
+                    (opportunity_id, version, requirement["type"], requirement["original_text"],
+                     json.dumps(requirement["normalized"]), requirement["mandatory"], requirement["source_id"]))
+        conn.commit()
+    return jsonify({"opportunity_version": version, "requirements": requirements}), 200
+
+
+@app.route('/api/opportunities/<int:opportunity_id>/assessments', methods=['GET', 'POST'])
+def opportunity_assessments(opportunity_id):
+    if request.method == "GET":
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT a.id, a.opportunity_id, a.opportunity_version, a.profile_version_id,
+                                     p.profile_version, a.eligibility, a.competitiveness, a.recommendations,
+                                     a.provider_name, a.model_name, a.assessed_at
+                               FROM opportunity_assessments a
+                               JOIN candidate_profile_versions p ON p.id = a.profile_version_id
+                               WHERE a.opportunity_id = %s ORDER BY a.assessed_at DESC LIMIT 20""", (opportunity_id,))
+                return jsonify(cur.fetchall())
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id, profile_version, profile_data FROM candidate_profile_versions ORDER BY profile_version DESC LIMIT 1")
+            profile_row = cur.fetchone()
+            if not profile_row:
+                return jsonify({"error": "Create a candidate profile before assessing readiness."}), 409
+            cur.execute("""SELECT id, title, description, organization, country, opportunity_type, level, field,
+                                 funding_type, eligibility_requirements, requirements, language_requirements,
+                                 opportunity_version, application_url, official_source_url
+                           FROM opportunities WHERE id = %s""", (opportunity_id,))
+            opportunity = cur.fetchone()
+            if not opportunity:
+                return jsonify({"error": "Opportunity not found."}), 404
+            cur.execute("""SELECT requirement_type AS type, original_text, normalized_data AS normalized,
+                                 mandatory, source_id FROM opportunity_requirements
+                           WHERE opportunity_id = %s AND opportunity_version = %s ORDER BY id""",
+                        (opportunity_id, opportunity["opportunity_version"]))
+            requirements = cur.fetchall() or _fallback_opportunity_requirements(opportunity)
+            profile = profile_row["profile_data"]
+            eligibility = evaluate_eligibility(profile, requirements)
+            competitiveness = estimate_competitiveness(profile, opportunity)
+            recommendations = build_roadmap(eligibility, competitiveness, opportunity_id)
+            cur.execute("""INSERT INTO opportunity_assessments
+                (opportunity_id, opportunity_version, profile_version_id, opportunity_snapshot, requirement_snapshot,
+                 eligibility, competitiveness, recommendations, provider_name, model_name)
+                VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, NULL, NULL)
+                RETURNING id, assessed_at""",
+                (opportunity_id, opportunity["opportunity_version"], profile_row["id"], json.dumps(opportunity, default=str),
+                 json.dumps(requirements, default=str), json.dumps(eligibility, default=str), json.dumps(competitiveness, default=str), json.dumps(recommendations, default=str)))
+            assessment = cur.fetchone()
+            for action in recommendations:
+                cur.execute("""INSERT INTO readiness_roadmap_actions
+                    (assessment_id, title, reason, supported_opportunity_ids, priority, estimated_effort, milestones)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)""",
+                    (assessment["id"], action["title"], action["reason"], action["opportunity_ids"], action["priority"],
+                     action["estimated_effort"], json.dumps(action["milestones"])))
+        conn.commit()
+    return jsonify({"id": assessment["id"], "opportunity_id": opportunity_id,
+                    "opportunity_version": opportunity["opportunity_version"],
+                    "profile_version": profile_row["profile_version"], "assessed_at": assessment["assessed_at"],
+                    "eligibility": eligibility, "competitiveness": competitiveness,
+                    "recommendations": recommendations, "provider_name": None, "model_name": None}), 201
+
+
+@app.route('/api/readiness/roadmap', methods=['GET'])
+def get_readiness_roadmap():
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT id, assessment_id, title, reason, supported_opportunity_ids,
+                                 priority, estimated_effort, milestones, status, created_at, updated_at
+                           FROM readiness_roadmap_actions ORDER BY
+                           CASE priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, created_at DESC LIMIT 200""")
+            return jsonify(cur.fetchall())
+
+
+@app.route('/api/readiness/roadmap/<int:action_id>', methods=['PATCH'])
+def update_readiness_roadmap_action(action_id):
+    payload = request.get_json(silent=True)
+    status = payload.get("status") if isinstance(payload, dict) else None
+    if status not in {"open", "in_progress", "completed", "dismissed"}:
+        return jsonify({"error": "Unknown roadmap status."}), 400
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE readiness_roadmap_actions SET status = %s, updated_at = CURRENT_TIMESTAMP
+                           WHERE id = %s RETURNING id, status, updated_at""", (status, action_id))
+            row = cur.fetchone()
+        conn.commit()
+    if not row:
+        return jsonify({"error": "Roadmap action not found."}), 404
+    return jsonify(row)
+
+
+@app.route('/api/opportunity-categories', methods=['GET'])
+def get_opportunity_categories():
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT c.id, c.label, COUNT(DISTINCT o.id) AS opportunity_count
+                       FROM opportunity_categories c
+                       LEFT JOIN opportunity_category_links l ON l.category_id = c.id
+                       LEFT JOIN opportunities o ON o.id = l.opportunity_id
+                       GROUP BY c.id, c.label
+                       ORDER BY c.id"""
+                )
+                rows = cur.fetchall()
+        return jsonify({"categories": rows})
+    except Exception:
+        return jsonify({"error": "Opportunity categories are temporarily unavailable."}), 503
+
+
+@app.route('/api/ingestion-batches', methods=['POST'])
+def create_opportunity_ingestion_batch():
+    payload = request.get_json(silent=True)
+    try:
+        text, source_url, idempotency_key = validate_ingestion_payload(
+            payload, request.headers.get("Idempotency-Key")
+        )
+    except OpportunityInputError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    candidates = segment_opportunities(text)
+    if not candidates:
+        return jsonify({"error": "No opportunity candidates could be segmented from this text."}), 400
+    if len(candidates) > MAX_CANDIDATES:
+        return jsonify({"error": f"This paste contains more than {MAX_CANDIDATES} candidates. Split it into smaller batches."}), 400
+
+    request_hash = ingestion_request_hash(text, source_url)
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO opportunity_ingestion_batches
+                           (original_pasted_text, supplied_source_url, request_hash, idempotency_key)
+                       VALUES (%s, %s, %s, %s)
+                       ON CONFLICT (idempotency_key) DO NOTHING
+                       RETURNING id""",
+                    (text, source_url, request_hash, idempotency_key),
+                )
+                inserted = cur.fetchone()
+                if inserted is None:
+                    cur.execute(
+                        """SELECT id, request_hash FROM opportunity_ingestion_batches
+                           WHERE idempotency_key = %s""",
+                        (idempotency_key,),
+                    )
+                    existing = cur.fetchone()
+                    if not existing:
+                        return jsonify({"error": "The intake request could not be confirmed. Retry with the same key."}), 503
+                    if existing["request_hash"].strip() != request_hash:
+                        return jsonify({"error": "This idempotency key was already used for different content."}), 409
+                    result = _ingestion_batch_response(cur, existing["id"])
+                    if result is None:
+                        return jsonify({"error": "The previous intake batch is unavailable."}), 503
+                    result["replayed"] = True
+                    return jsonify(result), 200
+
+                batch_id = inserted["id"]
+                successful = 0
+                failed = 0
+                for candidate in candidates:
+                    cur.execute("SAVEPOINT opportunity_candidate")
+                    try:
+                        cur.execute(
+                            """INSERT INTO opportunity_ingestion_items
+                                   (batch_id, candidate_title, candidate_description, original_excerpt,
+                                    associated_urls, candidate_classification, processing_status)
+                               VALUES (%s, %s, %s, %s, %s, %s, 'pending_review')
+                               RETURNING id""",
+                            (
+                                batch_id,
+                                candidate["candidate_title"],
+                                candidate["candidate_description"],
+                                candidate["original_excerpt"],
+                                candidate["associated_urls"],
+                                candidate["candidate_classification"],
+                            ),
+                        )
+                        item_id = cur.fetchone()["id"]
+                        urls = list(candidate["associated_urls"])
+                        if source_url and source_url not in urls:
+                            urls.append(source_url)
+                        source_references = [("submitted_url", url) for url in urls]
+                        if not source_references:
+                            source_references = [("pasted_text", None)]
+                        content_hash = hashlib.sha256(str(candidate["original_excerpt"]).encode("utf-8")).hexdigest()
+                        for source_type, reference_url in source_references:
+                            cur.execute(
+                                """INSERT INTO opportunity_sources
+                                       (source_type, source_url, original_text, content_hash, ingestion_item_id)
+                                   VALUES (%s, %s, %s, %s, %s)""",
+                                (source_type, reference_url, candidate["original_excerpt"], content_hash, item_id),
+                            )
+                        cur.execute("RELEASE SAVEPOINT opportunity_candidate")
+                        successful += 1
+                    except Exception:
+                        cur.execute("ROLLBACK TO SAVEPOINT opportunity_candidate")
+                        cur.execute("RELEASE SAVEPOINT opportunity_candidate")
+                        cur.execute(
+                            """INSERT INTO opportunity_ingestion_items
+                                   (batch_id, candidate_title, candidate_description, original_excerpt,
+                                    associated_urls, candidate_classification, processing_status, error_code)
+                               VALUES (%s, %s, %s, %s, %s, %s, 'failed', 'candidate_persistence_failed')""",
+                            (
+                                batch_id,
+                                candidate["candidate_title"],
+                                candidate["candidate_description"],
+                                candidate["original_excerpt"],
+                                candidate["associated_urls"],
+                                candidate["candidate_classification"],
+                            ),
+                        )
+                        failed += 1
+
+                status = "completed" if failed == 0 else "partial_failure"
+                cur.execute(
+                    """UPDATE opportunity_ingestion_batches
+                       SET processing_status = %s, total_detected_items = %s,
+                           successful_items = %s, failed_items = %s, updated_at = CURRENT_TIMESTAMP
+                       WHERE id = %s""",
+                    (status, len(candidates), successful, failed, batch_id),
+                )
+                result = _ingestion_batch_response(cur, batch_id)
+                if result is None:
+                    raise RuntimeError("Created batch could not be read back")
+                result["replayed"] = False
+        return jsonify(result), 201
+    except Exception:
+        # Pasted source text is intentionally excluded from logs and error responses.
+        return jsonify({"error": "The pasted opportunities could not be saved. Please retry."}), 503
+
+
+@app.route('/api/ingestion-batches/<int:batch_id>', methods=['GET'])
+def get_opportunity_ingestion_batch(batch_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                result = _ingestion_batch_response(cur, batch_id)
+        if result is None:
+            return jsonify({"error": "Ingestion batch not found."}), 404
+        result["replayed"] = False
+        return jsonify(result)
+    except Exception:
+        return jsonify({"error": "Ingestion batch is temporarily unavailable."}), 503
+
+
+def _item_response(cursor, item_id):
+    cursor.execute(
+        """SELECT id, batch_id, candidate_title, candidate_description, original_excerpt,
+                  associated_urls, candidate_classification, processing_status,
+                  error_code, resulting_opportunity_id, created_at, extracted_data,
+                  extraction_schema_version, provider_name, model_name,
+                  processing_attempts, last_processing_error,
+                  possible_duplicate_opportunity_id, processed_at, reviewed_at
+           FROM opportunity_ingestion_items WHERE id = %s""",
+        (item_id,),
+    )
+    row = cursor.fetchone()
+    if not row:
+        return None
+    item = dict(row)
+    if isinstance(item.get("extracted_data"), str):
+        try:
+            item["extracted_data"] = json.loads(item["extracted_data"])
+        except json.JSONDecodeError:
+            item["extracted_data"] = {}
+    item["extracted_data"] = item.get("extracted_data") or {}
+    return {"item": item}
+
+
+def _load_opportunity_rows(cursor):
+    cursor.execute(
+        """SELECT id, title, organization, country, application_url, official_source_url
+           FROM opportunities ORDER BY id DESC LIMIT 500"""
+    )
+    return cursor.fetchall()
+
+
+def _process_opportunity_item(item_id):
+    finalized = {"processed", "approved", "rejected", "duplicate", "promoted"}
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT i.id, i.candidate_title, i.candidate_description, i.original_excerpt,
+                          i.associated_urls, i.processing_status, i.processing_attempts,
+                          i.processing_started_at, b.supplied_source_url
+                   FROM opportunity_ingestion_items i
+                   JOIN opportunity_ingestion_batches b ON b.id = i.batch_id
+                   WHERE i.id = %s FOR UPDATE OF i""",
+                (item_id,),
+            )
+            candidate = cur.fetchone()
+            if not candidate:
+                return jsonify({"error": "Opportunity candidate not found."}), 404
+            status = candidate["processing_status"]
+            if status in finalized:
+                return jsonify(_item_response(cur, item_id)), 200
+            if status == "processing" and candidate.get("processing_started_at"):
+                cur.execute("SELECT (%s < CURRENT_TIMESTAMP - INTERVAL '15 minutes') AS stale", (candidate["processing_started_at"],))
+                stale = cur.fetchone()["stale"]
+                if not stale:
+                    return jsonify({"error": "This candidate is already being processed."}), 409
+            if status not in {"pending_review", "failed", "needs_correction", "processing"}:
+                return jsonify({"error": "This candidate cannot be processed in its current state."}), 409
+            attempts = int(candidate.get("processing_attempts") or 0)
+            if attempts >= 5:
+                return jsonify({"error": "This candidate reached its processing attempt limit."}), 429
+            cur.execute(
+                """UPDATE opportunity_ingestion_items
+                   SET processing_status = 'processing', processing_started_at = CURRENT_TIMESTAMP,
+                       processing_attempts = processing_attempts + 1,
+                       last_processing_error = NULL, error_code = NULL
+                   WHERE id = %s""",
+                (item_id,),
+            )
+            candidate_urls = list(candidate.get("associated_urls") or [])
+            source_urls = list(candidate_urls)
+            supplied_source = candidate.get("supplied_source_url")
+            if supplied_source and supplied_source not in source_urls:
+                source_urls.append(supplied_source)
+            existing = _load_opportunity_rows(cur)
+
+    # A matching URL can be checked without spending inference. It is only a suggestion;
+    # the user must explicitly merge it or continue review.
+    early_match = find_possible_duplicate(
+        {"title": candidate.get("candidate_title"), "host_institution": None, "country": None,
+         "application_url": None, "source_post_url": candidate_urls[0] if candidate_urls else None},
+        candidate.get("original_excerpt", ""), existing,
+    )
+    if early_match:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE opportunity_ingestion_items
+                       SET processing_status = 'needs_correction',
+                           possible_duplicate_opportunity_id = %s,
+                           error_code = 'possible_duplicate', processed_at = CURRENT_TIMESTAMP
+                       WHERE id = %s""",
+                    (early_match["opportunity_id"], item_id),
+                )
+                return jsonify(_item_response(cur, item_id)), 200
+
+    try:
+        extracted = process_candidate_text(
+            candidate.get("original_excerpt", ""), request_ai, source_urls,
+        )
+        data = extracted["data"]
+        match = find_possible_duplicate(data, candidate.get("original_excerpt", ""), existing)
+        status = "needs_correction" if match else "processed"
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE opportunity_ingestion_items
+                       SET extracted_data = %s::jsonb, extraction_schema_version = %s,
+                           provider_name = %s, model_name = %s, candidate_classification = %s,
+                           processing_status = %s, possible_duplicate_opportunity_id = %s,
+                           error_code = %s, processed_at = CURRENT_TIMESTAMP,
+                           last_processing_error = NULL
+                       WHERE id = %s""",
+                    (
+                        json.dumps(data, ensure_ascii=False), EXTRACTION_SCHEMA_VERSION,
+                        extracted.get("provider"), extracted.get("model"),
+                        data.get("category_id") or data.get("opportunity_type"), status,
+                        match["opportunity_id"] if match else None,
+                        "possible_duplicate" if match else None, item_id,
+                    ),
+                )
+                return jsonify(_item_response(cur, item_id)), 200
+    except Exception as exc:
+        invalid = isinstance(exc, OpportunityExtractionError)
+        state = "needs_correction" if invalid else "failed"
+        code = "invalid_extraction" if invalid else "provider_unavailable"
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE opportunity_ingestion_items
+                       SET processing_status = %s, error_code = %s, last_processing_error = %s,
+                           processed_at = CURRENT_TIMESTAMP
+                       WHERE id = %s""",
+                    (state, code, code, item_id),
+                )
+                return jsonify(_item_response(cur, item_id)), 200
+
+
+@app.route('/api/ingestion-batches', methods=['GET'])
+def list_opportunity_ingestion_batches():
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM opportunity_ingestion_batches ORDER BY created_at DESC LIMIT 20")
+                batch_ids = [row["id"] if isinstance(row, dict) else row[0] for row in cur.fetchall()]
+                results = [
+                    {**result, "replayed": False}
+                    for batch_id in batch_ids
+                    if (result := _ingestion_batch_response(cur, batch_id))
+                ]
+        return jsonify({"batches": results})
+    except Exception:
+        return jsonify({"error": "Opportunity batches are temporarily unavailable."}), 503
+
+
+@app.route('/api/ingestion-batches/<int:batch_id>/process', methods=['POST'])
+def process_opportunity_ingestion_batch(batch_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT id FROM opportunity_ingestion_items
+                       WHERE batch_id = %s AND processing_status = 'pending_review'
+                       ORDER BY id LIMIT 2""",
+                    (batch_id,),
+                )
+                item_ids = [row["id"] if isinstance(row, dict) else row[0] for row in cur.fetchall()]
+        has_more = len(item_ids) > 1
+        results = []
+        if item_ids:
+            response, status = _process_opportunity_item(item_ids[0])
+            results.append({"status": status, **response.get_json()})
+        return jsonify({"results": results, "processed_count": len(results), "has_more": has_more}), 200
+    except Exception:
+        return jsonify({"error": "This batch could not be processed. Try again later."}), 503
+
+
+@app.route('/api/ingestion-items/<int:item_id>/process', methods=['POST'])
+def process_opportunity_ingestion_item(item_id):
+    return _process_opportunity_item(item_id)
+
+
+@app.route('/api/ingestion-items/<int:item_id>', methods=['PUT'])
+def edit_opportunity_ingestion_item(item_id):
+    payload = request.get_json(silent=True)
+    extracted_data = payload.get("extracted_data") if isinstance(payload, dict) else None
+    try:
+        data = validate_extracted_opportunity(extracted_data)
+    except OpportunityExtractionError as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE opportunity_ingestion_items
+                       SET extracted_data = %s::jsonb, extraction_schema_version = %s,
+                           candidate_classification = %s, processing_status = 'needs_correction',
+                           error_code = NULL, last_processing_error = NULL
+                       WHERE id = %s AND processing_status NOT IN ('processing', 'promoted', 'rejected', 'duplicate')""",
+                    (json.dumps(data, ensure_ascii=False), EXTRACTION_SCHEMA_VERSION,
+                     data.get("category_id") or data.get("opportunity_type"), item_id),
+                )
+                if cur.rowcount == 0:
+                    return jsonify({"error": "This candidate cannot be edited in its current state."}), 409
+                return jsonify(_item_response(cur, item_id))
+    except Exception:
+        return jsonify({"error": "Candidate changes could not be saved."}), 503
+
+
+@app.route('/api/ingestion-items/<int:item_id>/approve', methods=['POST'])
+def approve_opportunity_ingestion_item(item_id):
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT extracted_data, processing_status FROM opportunity_ingestion_items WHERE id = %s FOR UPDATE", (item_id,))
+            row = cur.fetchone()
+            if not row:
+                return jsonify({"error": "Opportunity candidate not found."}), 404
+            data = row["extracted_data"] or {}
+            if isinstance(data, str):
+                data = json.loads(data)
+            if row["processing_status"] not in {"processed", "needs_correction", "pending_review"}:
+                return jsonify({"error": "This candidate cannot be approved in its current state."}), 409
+            if not isinstance(data, dict) or not str(data.get("title") or "").strip() or data.get("category_id") not in {item[0] for item in CATEGORY_SECTIONS}:
+                return jsonify({"error": "Add a title and category before approving this candidate."}), 400
+            cur.execute(
+                """UPDATE opportunity_ingestion_items SET processing_status = 'approved',
+                   reviewed_at = CURRENT_TIMESTAMP, error_code = NULL WHERE id = %s""",
+                (item_id,),
+            )
+            return jsonify(_item_response(cur, item_id))
+
+
+@app.route('/api/ingestion-items/<int:item_id>/reject', methods=['POST'])
+def reject_opportunity_ingestion_item(item_id):
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """UPDATE opportunity_ingestion_items SET processing_status = 'rejected',
+                   reviewed_at = CURRENT_TIMESTAMP WHERE id = %s
+                   AND processing_status NOT IN ('processing', 'promoted', 'duplicate')""",
+                (item_id,),
+            )
+            if cur.rowcount == 0:
+                return jsonify({"error": "This candidate cannot be rejected in its current state."}), 409
+            return jsonify(_item_response(cur, item_id))
+
+
+@app.route('/api/ingestion-items/<int:item_id>/merge-duplicate', methods=['POST'])
+def merge_opportunity_duplicate(item_id):
+    payload = request.get_json(silent=True) or {}
+    target_id = payload.get("opportunity_id")
+    if not isinstance(target_id, int) or target_id < 1:
+        return jsonify({"error": "Choose an existing opportunity to merge this source into."}), 400
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM opportunities WHERE id = %s FOR UPDATE", (target_id,))
+            if not cur.fetchone():
+                return jsonify({"error": "The selected opportunity no longer exists."}), 404
+            cur.execute(
+                """UPDATE opportunity_ingestion_items SET processing_status = 'duplicate',
+                   possible_duplicate_opportunity_id = %s, resulting_opportunity_id = %s,
+                   reviewed_at = CURRENT_TIMESTAMP, error_code = NULL
+                   WHERE id = %s AND processing_status NOT IN ('processing', 'promoted', 'rejected')""",
+                (target_id, target_id, item_id),
+            )
+            if cur.rowcount == 0:
+                return jsonify({"error": "This candidate cannot be merged in its current state."}), 409
+            cur.execute("UPDATE opportunity_sources SET opportunity_id = %s WHERE ingestion_item_id = %s", (target_id, item_id))
+            return jsonify(_item_response(cur, item_id))
+
+
+@app.route('/api/ingestion-items/<int:item_id>/promote', methods=['POST'])
+def promote_opportunity_ingestion_item(item_id):
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT id, extracted_data, processing_status, resulting_opportunity_id
+                   FROM opportunity_ingestion_items WHERE id = %s FOR UPDATE""",
+                (item_id,),
+            )
+            item = cur.fetchone()
+            if not item:
+                return jsonify({"error": "Opportunity candidate not found."}), 404
+            if item["processing_status"] == "promoted" and item["resulting_opportunity_id"]:
+                return jsonify({"opportunity_id": item["resulting_opportunity_id"], "replayed": True}), 200
+            if item["processing_status"] != "approved":
+                return jsonify({"error": "Approve this candidate before promoting it."}), 409
+            data = item["extracted_data"] or {}
+            if isinstance(data, str):
+                data = json.loads(data)
+            try:
+                data = validate_extracted_opportunity(data)
+            except OpportunityExtractionError:
+                return jsonify({"error": "Correct this candidate before promoting it."}), 400
+            cur.execute(
+                """SELECT id, title, organization, country, application_url, official_source_url
+                   FROM opportunities ORDER BY id DESC LIMIT 500"""
+            )
+            duplicate = find_possible_duplicate(data, "", cur.fetchall())
+            if duplicate:
+                cur.execute(
+                    """UPDATE opportunity_ingestion_items SET processing_status = 'needs_correction',
+                       possible_duplicate_opportunity_id = %s, error_code = 'possible_duplicate'
+                       WHERE id = %s""",
+                    (duplicate["opportunity_id"], item_id),
+                )
+                return jsonify({"error": "A possible duplicate needs your review.", "possible_duplicate_opportunity_id": duplicate["opportunity_id"]}), 409
+            if not data.get("title") or not data.get("category_id"):
+                return jsonify({"error": "A title and category are required for promotion."}), 400
+            stipend = (data.get("stipend") or "").strip().lower()
+            stipend_available = False if stipend.startswith(("no", "none", "not offered")) else True if stipend else None
+            cur.execute(
+                """INSERT INTO opportunities
+                   (title, description, organization, country, opportunity_type, level, field,
+                    funding_type, stipend_available, stipend_details, coverage, eligibility_requirements,
+                    requirements, language_requirements, application_url, official_source_url, availability_status)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   RETURNING id""",
+                (
+                    data["title"], data.get("description"), data.get("host_institution"), data.get("country"),
+                    data.get("opportunity_type"), data.get("level"), data.get("field"), data.get("funding"),
+                    stipend_available, data.get("stipend"), data.get("funding_coverage"), data.get("eligibility"),
+                    "\n".join(data.get("requirements", [])) or None,
+                    "\n".join(data.get("language_requirements", [])) or None,
+                    data.get("application_url"), data.get("source_post_url"), data.get("status", "unknown"),
+                ),
+            )
+            opportunity_id = cur.fetchone()["id"]
+            cur.execute(
+                "INSERT INTO opportunity_category_links (opportunity_id, category_id) VALUES (%s, %s)",
+                (opportunity_id, data["category_id"]),
+            )
+            cur.execute(
+                """SELECT id, source_url FROM opportunity_sources
+                   WHERE ingestion_item_id = %s ORDER BY id""",
+                (item_id,),
+            )
+            sources = cur.fetchall()
+            primary_source_id = next((source["id"] for source in sources if source.get("source_url") == data.get("source_post_url")), sources[0]["id"] if sources else None)
+            cur.execute("UPDATE opportunity_sources SET opportunity_id = %s WHERE ingestion_item_id = %s", (opportunity_id, item_id))
+            for deadline in data.get("deadlines", []):
+                cur.execute(
+                    """INSERT INTO opportunity_deadlines
+                       (opportunity_id, deadline_type, deadline_date, deadline_at, original_text,
+                        timezone, deadline_state, confidence, source_id, precision, verification_status)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                    (
+                        opportunity_id, deadline["deadline_type"], deadline.get("normalized_date"),
+                        deadline.get("normalized_at"), deadline["original_text"], deadline.get("timezone"),
+                        deadline["state"], deadline.get("confidence"), primary_source_id,
+                        deadline.get("precision", "unknown"), deadline.get("verification_status", "unverified"),
+                    ),
+                )
+            cur.execute(
+                """UPDATE opportunity_ingestion_items SET processing_status = 'promoted',
+                   resulting_opportunity_id = %s, reviewed_at = CURRENT_TIMESTAMP
+                   WHERE id = %s""",
+                (opportunity_id, item_id),
+            )
+            return jsonify({"opportunity_id": opportunity_id, "replayed": False}), 201
+
+
+@app.route('/api/opportunities', methods=['GET'])
+def list_opportunities():
+    category = request.args.get("category")
+    if category and category not in {item[0] for item in CATEGORY_SECTIONS}:
+        return jsonify({"error": "Unknown opportunity category."}), 400
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                if category:
+                    cur.execute(
+                        """SELECT o.id, o.title, o.description, o.organization, o.country,
+                                  o.opportunity_type, o.level, o.field, o.funding_type,
+                                  o.stipend_available, o.stipend_details, o.coverage,
+                                  o.eligibility_requirements, o.requirements, o.language_requirements,
+                                  o.application_url, o.official_source_url, o.availability_status,
+                                  l.category_id, o.verification_status
+                           FROM opportunities o JOIN opportunity_category_links l ON l.opportunity_id = o.id
+                           WHERE l.category_id = %s ORDER BY o.updated_at DESC LIMIT 200""",
+                        (category,),
+                    )
+                else:
+                    cur.execute(
+                        """SELECT o.id, o.title, o.description, o.organization, o.country,
+                                  o.opportunity_type, o.level, o.field, o.funding_type,
+                                  o.stipend_available, o.stipend_details, o.coverage,
+                                  o.eligibility_requirements, o.requirements, o.language_requirements,
+                                  o.application_url, o.official_source_url, o.availability_status,
+                                  l.category_id, o.verification_status
+                           FROM opportunities o LEFT JOIN opportunity_category_links l ON l.opportunity_id = o.id
+                           ORDER BY o.updated_at DESC LIMIT 200"""
+                    )
+                opportunities = cur.fetchall()
+                ids = [row["id"] for row in opportunities]
+                deadlines = {}
+                if ids:
+                    cur.execute(
+                        """SELECT opportunity_id, deadline_type, deadline_date, deadline_at,
+                                  original_text, timezone, deadline_state, precision,
+                                  confidence, verification_status
+                           FROM opportunity_deadlines WHERE is_current AND opportunity_id = ANY(%s)
+                           ORDER BY deadline_date NULLS LAST, id""",
+                        (ids,),
+                    )
+                    for deadline in cur.fetchall():
+                        deadlines.setdefault(deadline["opportunity_id"], []).append(deadline)
+                for opportunity in opportunities:
+                    opportunity["deadlines"] = deadlines.get(opportunity["id"], [])
+        return jsonify({"opportunities": opportunities})
+    except Exception:
+        return jsonify({"error": "Opportunities are temporarily unavailable."}), 503
 
 # --- TASKS ---
 @app.route('/api/tasks', methods=['GET'])
@@ -785,6 +1689,7 @@ def chat():
             payload,
             timeout=30,
             coach_profile_context=LIVEYOURS_COACH_PROFILE,
+            task="general_chat",
         )['choices'][0]['message']['content']
         with get_db() as conn:
             with conn.cursor() as cur:
@@ -855,7 +1760,7 @@ def generate_flashcards():
         source_text, sampled = sample_document_text(file['content'], MAX_FLASHCARD_SOURCE_CHARS)
         prompt = f"Create 3 active-recall flashcards from this study text. Return ONLY valid JSON array: [{{\"q\": \"Q\", \"a\": \"A\"}}]. No markdown.\n\nText: {source_text}"
         payload = {"model": "quick", "max_tokens": 700, "messages": [{"role": "user", "content": prompt}]}
-        reply = request_ai(payload, timeout=30)['choices'][0]['message']['content'].strip()
+        reply = request_ai(payload, timeout=30, task="document_analysis")['choices'][0]['message']['content'].strip()
 
         match = re.search(r'\[.*\]', reply, re.DOTALL)
         if match:
@@ -868,8 +1773,8 @@ def generate_flashcards():
     except RuntimeError:
         app.logger.info("Flashcard generation has no successful configured AI provider.")
         return jsonify({"error": ai_unavailable_message()}), 503
-    except Exception:
-        app.logger.exception("Flashcard generation failed")
+    except Exception as exc:
+        app.logger.warning("Flashcard generation failed (%s).", type(exc).__name__)
         return jsonify({"error": "Flashcard generation failed. Check the configured AI providers and retry."}), 500
 
 @app.route('/api/standup', methods=['GET'])
@@ -885,7 +1790,7 @@ def get_standup():
     prompt = f"Standup: Sleep: {sleep_text}. Spent: {spend} TND. Give me a 3-bullet briefing. 1. Top priority. 2. Nudge based on sleep/money. 3. Motivational quote. Under 40 words."
     payload = {"model": "quick", "max_tokens": 250, "messages": [{"role": "user", "content": prompt}]}
     try:
-        response = request_ai(payload, timeout=15)
+        response = request_ai(payload, timeout=15, task="summarization")
         return jsonify({"standup": response['choices'][0]['message']['content']})
     except Exception as exc:
         app.logger.warning("Daily AI check-in unavailable (%s).", type(exc).__name__)
@@ -942,7 +1847,7 @@ def plan_trip():
         "itemized approximate costs, and clearly call prices estimates. Do not claim live opening hours or availability."
     )
     try:
-        result = request_ai({"model": "quick", "max_tokens": 350, "messages": [{"role": "user", "content": prompt}]}, timeout=20)
+        result = request_ai({"model": "quick", "max_tokens": 350, "messages": [{"role": "user", "content": prompt}]}, timeout=20, task="general_chat")
         itinerary = result['choices'][0]['message']['content']
     except Exception as exc:
         app.logger.warning("Trip planner AI unavailable (%s).", type(exc).__name__)

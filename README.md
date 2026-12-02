@@ -16,6 +16,8 @@ Copy-ready [LinkedIn project description and five illustrative media screenshots
 - Record study, gym, running, sleep, and expenses from a phone.
 - Review weekly and monthly activity trends.
 - Keep study documents in a library, attach them to contextual chat, and generate active-recall cards from the latest upload.
+- Paste multiple job, study, scholarship, and research announcements into the Opportunities page; explicitly process candidates with schema-validated AI extraction, review and edit the results, then approve before saving canonical records. Source pages are not fetched.
+- Maintain a versioned Candidate profile and evidence portfolio, structure opportunity requirements, and create separate deterministic eligibility and profile-alignment snapshots with improvement actions.
 - Continue AI chats in named threads and switch between quick, study, project, and reflection modes.
 - Build budget-first day-trip outlines, with deterministic distance and fuel estimates when AI is unavailable.
 
@@ -39,13 +41,21 @@ React + Vite static bundle ── same-origin JSON API ── Flask application
                                                     ├── migrations/*.sql
                                                     └── PostgreSQL (Supabase)
                                                          │
-                                local: OmniRoute ────────┤
-                                hosted: Gemini → OpenRouter → Bytez → LLM7
+                                local: Ollama → OmniRoute → FreeLLMAPI → cloud fallbacks
+                                hosted: Cloudflare → Groq → NVIDIA NIM → Gemini → OpenRouter → LLM7
 ```
 
-The Render service serves both the API and compiled frontend. Its custom domain reaches Render directly, so sign-in, logging, and database-backed records do not depend on the development PC or OmniRoute. Render is configured for manual deploys. The current Render Free instance can sleep while idle and take time to wake; it is reachable without the PC, but it is not guaranteed to stay warm.
+The Render service serves both the API and compiled frontend. Its custom domain reaches Render directly, so sign-in, logging, and database-backed records do not depend on the development PC or OmniRoute. Render is configured for manual deploys. The current Render Free instance can sleep while idle and take time to wake; it is reachable without the PC, but it is not guaranteed to stay warm. A local `.env` does not configure Render: set provider secrets and `CLOUD_AI_FALLBACK=true` in Render's environment settings, then deploy, before hosted AI can use them while the PC is off.
 
 Flask route handlers remain in `app.py` for compatibility. AI provider selection and bounded failover live in `liveyours/ai/providers.py`; document parsing and extraction limits live in `liveyours/documents.py`. SQL migrations are ordered and checksum-verified at startup. This is an incremental separation of high-risk service boundaries, not a claim that the application is already split into independent services.
+
+### AI provider configuration
+
+Copy `.env.example` to `.env`; keep all credentials server-side. Cloud providers are used only when `CLOUD_AI_FALLBACK=true`. Cloudflare, Groq, NVIDIA NIM, Google AI Studio, and OpenRouter have passed synthetic live completion checks from the owner's local environment; deployed credentials and reachability still require a cloud-side verification. Their checked-in model defaults are in `.env.example`. Free availability and quotas can change and must be checked in each provider console. SambaNova and Mistral remain disabled until the account's current access supports a successful completion. Bytez stays disabled until its chat route passes an end-to-end check.
+
+The gateway routes eight task types, with per-task order overrides through `AI_ROUTING_<TASK>_PRIORITY`. Per-provider enable flags use `AI_PROVIDER_<PROVIDER>_ENABLED`. Groq is configured with `GROQ_API_KEY` and the documented `openai/gpt-oss-20b` default. Mistral uses `MISTRAL_API_KEY` and `mistral-small-latest`; it stays disabled by default because Mistral Free mode does not include API inference and a paid plan or credits may be required. Optional process-local limits are configured with `AI_<PROVIDER>_RPM`, `AI_<PROVIDER>_RPD`, and `AI_<PROVIDER>_TOKENS_PER_DAY`; counters reset on restart and are not shared between workers. Capability checks only allow verified model features; unknown structured-output, tool, streaming, embedding, and size capabilities are not assumed. Local Ollama is checked against `/api/tags`; hosted deployments never try local PC endpoints.
+
+Run `python -m liveyours.ai.smoke_test` for one short synthetic completion per configured provider, or pass `--provider cloudflare_workers_ai` / `--provider sambanova`. It never prints credential values. A `PASS` is one successful request, not a guarantee of continuing quota or availability. Do not use private CV content for provider smoke checks.
 
 Browser authentication uses a signed, HTTP-only, SameSite=Lax session cookie; production cookies are Secure. `/healthz` and the sign-in/session bootstrap endpoints are public, while private API routes require an authenticated session. The app remains single-user with one shared login and a privileged server-side database connection.
 
@@ -72,7 +82,7 @@ The repository includes portable agent guidance in `AGENTS.md`, with short Claud
 
 Log a daily Screen Time total manually in the mobile logger. To add a one-tap iPhone Shortcut that opens the preselected form, follow [the iOS Screen Time guide](docs/IOS_SCREEN_TIME.md). Automatic import requires a native iOS app and Apple Screen Time entitlements; the website and Shortcut cannot read that data directly.
 
-The production Docker image installs Tesseract and builds the frontend itself. Set `APP_USERNAME`, `APP_PASSWORD`, `SESSION_SECRET_KEY`, `DATABASE_URL`, and any cloud AI keys in the hosting provider's secret environment settings. Google AI Studio uses `GOOGLE_AI_STUDIO_API_KEY` (Gemini OpenAI-compatible endpoint; model configurable with `GOOGLE_AI_STUDIO_MODEL`). Keep `CLOUD_AI_FALLBACK=true` on Render if hosted AI and flashcard generation should work when the PC is offline. Non-AI logging works independently of all model providers.
+The production Docker image installs Tesseract and builds the frontend itself. Set `APP_USERNAME`, `APP_PASSWORD`, `SESSION_SECRET_KEY`, `DATABASE_URL`, and the selected cloud AI keys in the hosting provider's secret environment settings. Render configuration declares the provider names and model defaults; an existing Render service still needs its secrets added in the dashboard. Keep `CLOUD_AI_FALLBACK=true` in Render if hosted AI should work while the PC is off. The local `.env` does not configure Render. Non-AI logging works independently of all model providers.
 
 ## Verification
 

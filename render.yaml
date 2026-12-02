@@ -12,10 +12,20 @@ services:
         generateValue: true
       - key: SESSION_SECRET_KEY
         sync: false
+      - key: LOGIN_FAILURE_LIMIT
+        value: "10"
+      - key: LOGIN_FAILURE_WINDOW_SECONDS
+        value: "300"
+      - key: LOGIN_FAILURE_MAX_CLIENTS
+        value: "2048"
       - key: DATABASE_URL
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: OPENROUTER_MODEL
+        value: openrouter/free
+      - key: AI_PROVIDER_OPENROUTER_ENABLED
+        value: "true"
       - key: LIVEYOURS_COACH_PROFILE
         sync: false
       - key: BYTEZ_API_KEY
@@ -26,5 +36,29 @@ services:
         sync: false
       - key: GOOGLE_AI_STUDIO_API_KEY
         sync: false
+      - key: GOOGLE_AI_STUDIO_MODEL
+        value: gemini-3.1-flash-lite
+      - key: AI_PROVIDER_GOOGLE_AI_STUDIO_ENABLED
+        value: "true"
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_MODEL
+        value: "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+      - key: AI_PROVIDER_CLOUDFLARE_WORKERS_AI_ENABLED
+        value: "true"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-20b
+      - key: AI_PROVIDER_GROQ_ENABLED
+        value: "true"
+      - key: NVIDIA_NIM_API_KEY
+        sync: false
+      - key: NVIDIA_NIM_MODEL
+        value: nvidia/nemotron-3.5-lightning-30b-a3b
+      - key: AI_PROVIDER_NVIDIA_NIM_ENABLED
+        value: "true"
       - key: CLOUD_AI_FALLBACK
         value: "true"

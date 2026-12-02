@@ -2,8 +2,11 @@ import type {
   ActivityLog, ActivityType, AnalyticsResponse, AnalyticsRow, AuthSession, ChatMessage, ChatMode, ChatResponse,
   Conversation, DeletableKind, FileSummary, FinanceBreakdownItem, FinanceSummary,
   FlashcardResponse, PrivacySettings, SleepLog, StandupResponse, SuccessResponse, UploadResponse,
-  Task, Transaction, TransactionType, TripPlanResponse,
+  Task, Transaction, TransactionType, TripPlanResponse, OpportunityCategoriesResponse,
+  OpportunityIngestionResponse, OpportunityExtractedData, CanonicalOpportunity,
+  CandidateProfile, CandidateProfileResponse, OpportunityRequirement, ReadinessAssessment, RoadmapAction,
 } from "./contracts";
+import { OPPORTUNITY_CATEGORIES } from "./opportunities";
 
 type JsonBody = Record<string, unknown>;
 type Guard<T> = (value: unknown) => value is T;
@@ -142,7 +145,124 @@ export const api = {
   generateFlashcards: () => requestObject("/api/flashcards", isFlashcardResponse, { method: "POST" }),
   getStandup: () => requestObject("/api/standup", isStandup, { method: "GET" }),
   getPrivacy: () => requestObject("/api/privacy", isPrivacySettings),
+  getOpportunityCategories: () => requestObject<OpportunityCategoriesResponse>(
+    "/api/opportunity-categories",
+    isOpportunityCategoriesResponse,
+  ),
+  createOpportunityIngestionBatch: (text: string, sourceUrl: string, idempotencyKey: string) =>
+    requestObject<OpportunityIngestionResponse>("/api/ingestion-batches", isOpportunityIngestionResponse, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ text, ...(sourceUrl.trim() ? { source_url: sourceUrl.trim() } : {}) }),
+    }),
+  getOpportunityIngestionBatch: (id: number) => requestObject<OpportunityIngestionResponse>(
+    `/api/ingestion-batches/${id}`,
+    isOpportunityIngestionResponse,
+  ),
+  getRecentOpportunityBatches: () => requestObject<{ batches: OpportunityIngestionResponse[] }>(
+    "/api/ingestion-batches",
+    (value): value is { batches: OpportunityIngestionResponse[] } => isRecord(value) && Array.isArray(value.batches) && value.batches.every(isOpportunityIngestionResponse),
+  ),
+  processOpportunityBatch: (id: number) => postJson<{ results: Array<{ status: number; item?: OpportunityIngestionResponse["items"][number] }>; processed_count: number; has_more: boolean }>(`/api/ingestion-batches/${id}/process`, {}),
+  processOpportunityItem: (id: number) => postJson<{ item: OpportunityIngestionResponse["items"][number] }>(`/api/ingestion-items/${id}/process`, {}),
+  updateOpportunityItem: (id: number, extracted_data: OpportunityExtractedData) => requestObject<{ item: OpportunityIngestionResponse["items"][number] }>(
+    `/api/ingestion-items/${id}`,
+    (value): value is { item: OpportunityIngestionResponse["items"][number] } => isRecord(value) && isOpportunityItem(value.item),
+    { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ extracted_data }) },
+  ),
+  approveOpportunityItem: (id: number) => postJson<{ item: OpportunityIngestionResponse["items"][number] }>(`/api/ingestion-items/${id}/approve`, {}),
+  rejectOpportunityItem: (id: number) => postJson<{ item: OpportunityIngestionResponse["items"][number] }>(`/api/ingestion-items/${id}/reject`, {}),
+  mergeOpportunityDuplicate: (id: number, opportunity_id: number) => postJson<{ item: OpportunityIngestionResponse["items"][number] }>(`/api/ingestion-items/${id}/merge-duplicate`, { opportunity_id }),
+  promoteOpportunityItem: (id: number) => postJson<{ opportunity_id: number; replayed: boolean }>(`/api/ingestion-items/${id}/promote`, {}),
+  getOpportunities: (category?: string) => requestObject<{ opportunities: CanonicalOpportunity[] }>(
+    `/api/opportunities${category ? `?${new URLSearchParams({ category })}` : ""}`,
+    (value): value is { opportunities: CanonicalOpportunity[] } => isRecord(value) && Array.isArray(value.opportunities) && value.opportunities.every(isCanonicalOpportunity),
+  ),
+  getCandidateProfile: () => requestObject<CandidateProfileResponse>("/api/candidate/profile", isCandidateProfileResponse),
+  saveCandidateProfile: (profile: CandidateProfile) => requestObject<CandidateProfileResponse>("/api/candidate/profile", isCandidateProfileResponse, {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile }),
+  }),
+  getOpportunityRequirements: (id: number) => requestObject<{ opportunity_version: number; requirements: OpportunityRequirement[] }>(
+    `/api/opportunities/${id}/requirements`, (value): value is { opportunity_version: number; requirements: OpportunityRequirement[] } => isRecord(value) && isNumber(value.opportunity_version) && Array.isArray(value.requirements),
+  ),
+  saveOpportunityRequirements: (id: number, requirements: OpportunityRequirement[]) => requestObject<{ opportunity_version: number; requirements: OpportunityRequirement[] }>(
+    `/api/opportunities/${id}/requirements`, (value): value is { opportunity_version: number; requirements: OpportunityRequirement[] } => isRecord(value) && isNumber(value.opportunity_version) && Array.isArray(value.requirements),
+    { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ requirements }) },
+  ),
+  assessOpportunity: (id: number) => requestObject<ReadinessAssessment>(`/api/opportunities/${id}/assessments`, isReadinessAssessment, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }),
+  getOpportunityAssessments: (id: number) => requestArray<ReadinessAssessment>(`/api/opportunities/${id}/assessments`, isReadinessAssessment),
+  getReadinessRoadmap: () => requestArray<RoadmapAction>("/api/readiness/roadmap", isRoadmapAction),
+  updateReadinessRoadmapAction: (id: number, status: RoadmapAction["status"]) => requestObject(`/api/readiness/roadmap/${id}`, isRecord, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) }),
 };
+
+function isCandidateProfileResponse(value: unknown): value is CandidateProfileResponse {
+  return isRecord(value) && isRecord(value.profile) && isRecord(value.completeness)
+    && isNumber(value.completeness.percent) && (value.profile_version === null || isNumber(value.profile_version))
+    && (value.created_at === null || isText(value.created_at));
+}
+
+function isReadinessAssessment(value: unknown): value is ReadinessAssessment {
+  return isRecord(value) && isNumber(value.id) && isNumber(value.opportunity_id)
+    && isNumber(value.opportunity_version) && isNumber(value.profile_version)
+    && isRecord(value.eligibility) && isRecord(value.competitiveness)
+    && Array.isArray(value.recommendations) && isText(value.assessed_at);
+}
+
+function isRoadmapAction(value: unknown): value is RoadmapAction {
+  return isRecord(value) && isNumber(value.id) && isNumber(value.assessment_id)
+    && isText(value.title) && isText(value.reason) && Array.isArray(value.supported_opportunity_ids)
+    && isText(value.priority) && isText(value.status);
+}
+
+function isOpportunityCategoriesResponse(value: unknown): value is OpportunityCategoriesResponse {
+  return isRecord(value) && Array.isArray(value.categories) && value.categories.every((category) =>
+    isRecord(category)
+    && OPPORTUNITY_CATEGORIES.some((known) => known.id === category.id && known.label === category.label)
+    && isNumber(category.opportunity_count)
+    && Number.isInteger(category.opportunity_count)
+    && category.opportunity_count >= 0,
+  );
+}
+
+function isOpportunityIngestionResponse(value: unknown): value is OpportunityIngestionResponse {
+  if (!isRecord(value) || !isRecord(value.batch) || !Array.isArray(value.items) || typeof value.replayed !== "boolean") return false;
+  const batch = value.batch;
+  if (!isNumber(batch.id) || !isNullableText(batch.supplied_source_url)
+    || !["processing", "completed", "partial_failure", "failed"].includes(String(batch.processing_status))
+    || !isNumber(batch.total_detected_items) || !isNumber(batch.successful_items) || !isNumber(batch.failed_items)
+    || !isText(batch.created_at) || !isText(batch.updated_at)) return false;
+  return value.items.every(isOpportunityItem);
+}
+
+function isOpportunityItem(item: unknown): item is OpportunityIngestionResponse["items"][number] {
+  return isRecord(item) && isNumber(item.id) && isNullableText(item.candidate_title)
+    && isText(item.candidate_description) && isText(item.original_excerpt)
+    && Array.isArray(item.associated_urls) && item.associated_urls.every(isText)
+    && isNullableText(item.candidate_classification)
+    && ["needs_review", "pending_review", "processing", "processed", "needs_correction", "approved", "rejected", "duplicate", "promoted", "detected", "failed"].includes(String(item.processing_status))
+    && isNullableText(item.error_code) && (item.resulting_opportunity_id === null || isNumber(item.resulting_opportunity_id))
+    && isText(item.created_at) && isRecord(item.extracted_data)
+    && (item.extraction_schema_version === null || isText(item.extraction_schema_version))
+    && isNullableText(item.provider_name) && isNullableText(item.model_name)
+    && isNumber(item.processing_attempts) && isNullableText(item.last_processing_error)
+    && (item.possible_duplicate_opportunity_id === null || isNumber(item.possible_duplicate_opportunity_id))
+    && (item.processed_at === null || isText(item.processed_at))
+    && (item.reviewed_at === null || isText(item.reviewed_at));
+}
+
+function isCanonicalOpportunity(value: unknown): value is CanonicalOpportunity {
+  return isRecord(value) && isNumber(value.id) && isText(value.title)
+    && isNullableText(value.description) && isNullableText(value.organization)
+    && isNullableText(value.country) && isNullableText(value.opportunity_type)
+    && isNullableText(value.level) && isNullableText(value.field)
+    && isNullableText(value.funding_type) && (typeof value.stipend_available === "boolean" || value.stipend_available === null)
+    && isNullableText(value.stipend_details) && isNullableText(value.coverage)
+    && isNullableText(value.eligibility_requirements) && isNullableText(value.requirements)
+    && isNullableText(value.language_requirements) && isNullableText(value.application_url)
+    && isNullableText(value.official_source_url) && ["active", "closed", "unknown"].includes(String(value.availability_status))
+    && (value.category_id === null || OPPORTUNITY_CATEGORIES.some((category) => category.id === value.category_id))
+    && isText(value.verification_status) && Array.isArray(value.deadlines);
+}
 
 function isChatResponse(value: unknown): value is ChatResponse {
   return isRecord(value) && isText(value.reply) && isNumber(value.conversation_id) && (value.attachment_notice === undefined || isText(value.attachment_notice));

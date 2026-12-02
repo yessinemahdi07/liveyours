@@ -7,9 +7,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from openpyxl import Workbook
 
+# Unit tests must not import a developer's real provider secrets from .env.
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 import app as live
 from liveyours import documents
-from liveyours.ai.providers import _safe_provider_error
+from liveyours.ai.providers import _safe_provider_error, reset_gateway_state
 
 
 class RuntimeTests(unittest.TestCase):
@@ -24,6 +26,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn("sk-or-v1-1234567890abcdef", details)
 
     def setUp(self):
+        reset_gateway_state()
         self.original = {
             "APP_USERNAME": live.APP_USERNAME,
             "APP_PASSWORD": live.APP_PASSWORD,
@@ -33,6 +36,7 @@ class RuntimeTests(unittest.TestCase):
             "BYTEZ_ENABLED": live.BYTEZ_ENABLED,
             "LLM7_API_KEY": live.LLM7_API_KEY,
             "GOOGLE_AI_STUDIO_API_KEY": live.GOOGLE_AI_STUDIO_API_KEY,
+            "NVIDIA_NIM_API_KEY": live.NVIDIA_NIM_API_KEY,
             "OMNIROUTE_URL": live.OMNIROUTE_URL,
             "FREELLMAPI_API_KEY": live.FREELLMAPI_API_KEY,
             "FREELLMAPI_URL": live.FREELLMAPI_URL,
@@ -49,6 +53,7 @@ class RuntimeTests(unittest.TestCase):
         self.auth = ("liveyours", "test-only-password")
 
     def tearDown(self):
+        reset_gateway_state()
         for name, value in self.original.items():
             setattr(live, name, value)
 
@@ -110,6 +115,40 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.headers["Retry-After"], str(live.LOGIN_FAILURE_WINDOW_SECONDS))
 
+    def test_failed_login_from_one_client_does_not_block_another_client(self):
+        for _ in range(live.LOGIN_FAILURE_LIMIT):
+            response = self.client.post(
+                "/api/auth/login",
+                headers={"Origin": "http://localhost"},
+                json={"username": "liveyours", "password": "incorrect"},
+                environ_overrides={"REMOTE_ADDR": "198.51.100.10"},
+            )
+            self.assertEqual(response.status_code, 401)
+
+        response = self.client.post(
+            "/api/auth/login",
+            headers={"Origin": "http://localhost"},
+            json={"username": "liveyours", "password": "test-only-password"},
+            environ_overrides={"REMOTE_ADDR": "203.0.113.20"},
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_untrusted_forwarded_headers_do_not_change_login_client_identity(self):
+        with live.app.test_request_context(
+            "/api/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.90", "CF-Connecting-IP": "203.0.113.91"},
+            environ_base={"REMOTE_ADDR": "198.51.100.22"},
+        ), patch.object(live, "RENDER_DEPLOYMENT", False):
+            self.assertEqual(live.login_client_address(), "198.51.100.22")
+
+    def test_render_uses_valid_cloudflare_client_ip_and_ignores_x_forwarded_for(self):
+        with live.app.test_request_context(
+            "/api/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.90, 198.51.100.99", "CF-Connecting-IP": "203.0.113.91"},
+            environ_base={"REMOTE_ADDR": "10.0.0.10"},
+        ), patch.object(live, "RENDER_DEPLOYMENT", True):
+            self.assertEqual(live.login_client_address(), "203.0.113.91")
+
     def test_basic_auth_failures_share_login_throttle(self):
         for _ in range(live.LOGIN_FAILURE_LIMIT):
             response = self.client.get("/api/tasks", auth=("liveyours", "incorrect"))
@@ -136,7 +175,7 @@ class RuntimeTests(unittest.TestCase):
             json={"username": "liveyours", "password": "test-only-password"},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(live._login_failures, [])
+        self.assertIsNone(live._LOGIN_THROTTLER.retry_after(live.login_client_bucket_key("127.0.0.1")))
 
     def test_login_rejects_missing_origin(self):
         response = self.client.post(
@@ -329,6 +368,21 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer test-google-ai-studio-key")
         self.assertEqual(post.call_args.kwargs["json"]["model"], live.GOOGLE_AI_STUDIO_MODEL)
 
+    def test_render_uses_nvidia_nim_as_cloud_fallback_without_local_services(self):
+        live.CLOUD_AI_FALLBACK = True
+        live.NVIDIA_NIM_API_KEY = "test-only-nvidia-key"
+        response = type(
+            "Response",
+            (),
+            {"raise_for_status": lambda self: None, "json": lambda self: {"choices": [{"message": {"content": "NVIDIA cloud reply"}}]}},
+        )()
+        with patch.dict(os.environ, {"RENDER": "true"}), patch.object(requests, "post", return_value=response) as post:
+            result = live.request_ai({"messages": [{"role": "user", "content": "synthetic"}]})
+        self.assertEqual(result["choices"][0]["message"]["content"], "NVIDIA cloud reply")
+        self.assertEqual(post.call_args.args[0], "https://integrate.api.nvidia.com/v1/chat/completions")
+        self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer test-only-nvidia-key")
+        self.assertNotIn("127.0.0.1", post.call_args.args[0])
+
     def test_render_skips_placeholder_provider_keys_without_wasting_a_request(self):
         live.CLOUD_AI_FALLBACK = True
         live.OPENROUTER_API_KEY = "your_openrouter_key"
@@ -381,10 +435,15 @@ class RuntimeTests(unittest.TestCase):
             (),
             {"raise_for_status": lambda self: None, "json": lambda self: {"choices": [{"message": {"content": "Local routed answer"}}]}},
         )()
+        no_ollama_models = type(
+            "Response",
+            (),
+            {"raise_for_status": lambda self: None, "json": lambda self: {"models": []}},
+        )()
 
-        with patch.dict(os.environ, {"RENDER": "false"}, clear=False), patch.object(
-            requests, "post", side_effect=[unavailable, successful]
-        ) as post:
+        with patch.dict(os.environ, {"RENDER": "false", "AI_PROVIDER_MAX_RETRIES": "0"}, clear=False), patch.object(
+            requests, "get", return_value=no_ollama_models
+        ), patch.object(requests, "post", side_effect=[unavailable, successful]) as post:
             result = live.request_ai({"model": "study", "max_tokens": 200, "messages": [{"role": "user", "content": "test"}]})
 
         self.assertEqual(result["choices"][0]["message"]["content"], "Local routed answer")
@@ -560,6 +619,10 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(post.call_count, 1)
         self.assertEqual(post.call_args.args[0], live.OPENROUTER_URL)
         self.assertIn("Synthetic profile fixture", post.call_args.kwargs["json"]["messages"][0]["content"])
+        self.assertEqual(
+            post.call_args.kwargs["json"]["messages"][0]["content"].count("Synthetic profile fixture"),
+            1,
+        )
         self.assertIn("Base instructions", post.call_args.kwargs["json"]["messages"][0]["content"])
 
     def test_render_uses_llm7_after_openrouter_and_bytez_fail(self):
@@ -589,15 +652,15 @@ class RuntimeTests(unittest.TestCase):
         )()
 
         with patch.dict(os.environ, {"RENDER": "true"}), patch.object(
-            requests, "post", side_effect=[failed_response, failed_response, successful_response]
+            requests, "post", side_effect=[failed_response, failed_response, failed_response, failed_response, successful_response]
         ) as post:
             result = live.request_ai({"model": "study", "messages": [{"role": "user", "content": "test"}]}, timeout=12)
 
         self.assertEqual(result["choices"][0]["message"]["content"], "OK")
-        self.assertEqual(post.call_count, 3)
-        self.assertEqual(post.call_args_list[2].args[0], live.LLM7_URL)
-        self.assertEqual(post.call_args_list[2].kwargs["headers"]["Authorization"], "Bearer test-llm7-key")
-        self.assertEqual(post.call_args_list[2].kwargs["json"]["model"], live.LLM7_MODEL)
+        self.assertEqual(post.call_count, 5)
+        self.assertEqual(post.call_args_list[4].args[0], live.LLM7_URL)
+        self.assertEqual(post.call_args_list[4].kwargs["headers"]["Authorization"], "Bearer test-llm7-key")
+        self.assertEqual(post.call_args_list[4].kwargs["json"]["model"], live.LLM7_MODEL)
         self.assertLessEqual(sum(post.call_args_list[0].kwargs["timeout"]), 4.2)
 
     def test_cloud_fallback_budget_is_shared_across_provider_attempts(self):
@@ -779,6 +842,17 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(response.json["flashcards"][0]["a"], "Transport.")
         self.assertEqual(post.call_args.args[0], live.OPENROUTER_URL)
         self.assertEqual(post.call_args.kwargs["json"]["model"], live.OPENROUTER_MODEL)
+
+    def test_flashcard_failure_log_omits_exception_message(self):
+        with patch.object(live, "get_db", side_effect=ValueError("synthetic-private-error-detail")):
+            with self.assertLogs(live.app.logger, level="WARNING") as captured:
+                response = self.client.post(
+                    "/api/flashcards", auth=self.auth, headers={"Origin": "http://localhost"}
+                )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertTrue(any("Flashcard generation failed" in entry for entry in captured.output))
+        self.assertNotIn("synthetic-private-error-detail", "\n".join(captured.output))
 
     def test_chat_sends_bounded_recent_history_to_ai(self):
         def fake_db(rows=None, new_id=None):

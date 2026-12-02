@@ -13,6 +13,8 @@ const MobileLogger = lazy(() => import("./pages/MobileLogger"));
 const Analytics = lazy(() => import("./pages/Analytics"));
 const History = lazy(() => import("./pages/History"));
 const Completed = lazy(() => import("./pages/Completed"));
+const Opportunities = lazy(() => import("./pages/Opportunities"));
+const Candidate = lazy(() => import("./pages/Candidate"));
 
 type AuthState = "checking" | "authenticated" | "unauthenticated" | "unavailable";
 
@@ -90,6 +92,8 @@ function App() {
             <Route path="/log" element={<MobileLogger />} />
             <Route path="/history" element={<History />} />
             <Route path="/completed" element={<Completed />} />
+            <Route path="/opportunities" element={<Opportunities />} />
+            <Route path="/candidate" element={<Candidate />} />
           </Routes>
         </Suspense>
       </Layout>
