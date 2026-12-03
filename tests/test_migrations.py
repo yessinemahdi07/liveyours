@@ -321,6 +321,7 @@ class OpportunitySourceMigrationTests(unittest.TestCase):
             "0010_runtime_role.sql", "0011_application_documents.sql", "0012_application_lifecycle.sql",
             "0013_durable_jobs_notifications.sql", "0014_scheduled_source_ingestion.sql",
             "0015_telegram_notification_delivery.sql",
+            "0016_notification_preferences_and_events.sql",
         ])
 
     def test_runtime_role_migration_is_non_login_and_keeps_migration_schema_private(self):

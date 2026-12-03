@@ -41,7 +41,9 @@ def send_telegram_message(token: str, chat_id: str, text: str) -> dict[str, int]
             timeout=(3, 10),
         )
     except requests.RequestException:
-        raise TelegramDeliveryError("telegram_network_error", retryable=True) from None
+        # Telegram does not accept an idempotency key. A timeout can occur after
+        # the service accepted the message, so retrying could send a duplicate.
+        raise TelegramDeliveryError("telegram_delivery_unknown", retryable=False) from None
 
     if response.status_code == 429:
         try:
@@ -60,7 +62,7 @@ def send_telegram_message(token: str, chat_id: str, text: str) -> dict[str, int]
     if response.status_code == 400:
         raise TelegramDeliveryError("telegram_request_rejected", retryable=False)
     if response.status_code >= 500:
-        raise TelegramDeliveryError("telegram_provider_unavailable", retryable=True)
+        raise TelegramDeliveryError("telegram_delivery_unknown", retryable=False)
     if not 200 <= response.status_code < 300:
         raise TelegramDeliveryError("telegram_provider_rejected", retryable=False)
 
@@ -68,7 +70,7 @@ def send_telegram_message(token: str, chat_id: str, text: str) -> dict[str, int]
         payload = response.json()
         message_id = payload["result"]["message_id"]
     except (ValueError, KeyError, TypeError):
-        raise TelegramDeliveryError("telegram_response_invalid", retryable=True) from None
+        raise TelegramDeliveryError("telegram_delivery_unknown", retryable=False) from None
     if payload.get("ok") is not True or isinstance(message_id, bool) or not isinstance(message_id, int) or message_id <= 0:
-        raise TelegramDeliveryError("telegram_response_invalid", retryable=True)
+        raise TelegramDeliveryError("telegram_delivery_unknown", retryable=False)
     return {"message_id": message_id}

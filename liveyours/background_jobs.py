@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 import hmac
 
+from .notifications import create_notification, enqueue_telegram_delivery
+
 DEADLINE_THRESHOLDS = {7: "seven_days", 3: "three_days", 1: "one_day", 0: "due_today"}
 TERMINAL_APPLICATION_STATES = {"accepted", "rejected", "withdrawn", "expired", "archived"}
 MAX_JOB_ATTEMPTS = 6
@@ -182,22 +184,7 @@ def due_notification_specs(application: dict, today: date) -> list[dict]:
 
 
 def enqueue_telegram_notification(cursor, notification_id: int) -> bool:
-    cursor.execute(
-        """INSERT INTO notification_deliveries (notification_id)
-           VALUES (%s) ON CONFLICT (notification_id) DO NOTHING
-           RETURNING notification_id""",
-        (notification_id,),
-    )
-    if not cursor.fetchone():
-        return False
-    cursor.execute(
-        """INSERT INTO background_jobs (job_type, idempotency_key, payload, max_attempts)
-           VALUES ('telegram_notification', %s, jsonb_build_object('notification_id', %s), %s)
-           ON CONFLICT (job_type, idempotency_key) DO NOTHING
-           RETURNING id""",
-        (f"telegram-notification:{notification_id}", notification_id, MAX_JOB_ATTEMPTS),
-    )
-    return cursor.fetchone() is not None
+    return enqueue_telegram_delivery(cursor, notification_id)
 
 
 def create_due_notifications(cursor, today: date, *, telegram_enabled: bool = False) -> int:
@@ -214,17 +201,14 @@ def create_due_notifications(cursor, today: date, *, telegram_enabled: bool = Fa
     created = 0
     for application in applications:
         for spec in due_notification_specs(dict(application), today):
-            cursor.execute(
-                """INSERT INTO in_app_notifications
-                       (notification_type, title, body, target_path, idempotency_key)
-                   VALUES (%s, %s, %s, %s, %s)
-                   ON CONFLICT (idempotency_key) DO NOTHING
-                   RETURNING id""",
-                (spec["notification_type"], spec["title"], spec["body"],
-                 spec["target_path"], spec["idempotency_key"]),
+            notification_id = create_notification(
+                cursor,
+                notification_type=spec["notification_type"],
+                title=spec["title"],
+                body=spec["body"],
+                target_path=spec["target_path"],
+                idempotency_key=spec["idempotency_key"],
+                telegram_enabled=telegram_enabled,
             )
-            notification = cursor.fetchone()
-            created += int(notification is not None)
-            if telegram_enabled and notification:
-                enqueue_telegram_notification(cursor, notification["id"])
+            created += int(notification_id is not None)
     return created

@@ -100,7 +100,7 @@ class BackgroundJobPolicyTests(unittest.TestCase):
             def cursor(self): return self.cursor_value
 
         connection = Connection()
-        job = {"id": 7, "job_type": "source_ingestion", "attempts": 1, "lease_owner": "worker"}
+        job = {"id": 7, "job_type": "source_ingestion", "attempts": 1, "max_attempts": 6, "lease_owner": "worker"}
         with patch.object(live, "get_db", return_value=connection):
             live._finish_background_job(job, failed=True)
 
@@ -175,17 +175,46 @@ class SchedulerAndNotificationApiAuthTests(unittest.TestCase):
         self.assertNotIn(token, response.get_data(as_text=True))
 
     def test_telegram_test_message_is_explicit_and_contains_no_candidate_data(self):
+        from unittest.mock import MagicMock
+
         client = live.app.test_client()
         with client.session_transaction() as session:
             session["authenticated"] = True
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = connection.cursor.return_value
+        connection.cursor.return_value.fetchone.return_value = {"status": "queued"}
         with patch.object(live, "_telegram_notifications_ready", return_value=True), patch.object(
-            live, "send_telegram_message", return_value={"message_id": 99}
-        ) as send:
-            response = client.post("/api/notifications/telegram/test", headers={"Origin": "http://localhost"}, json={})
+            live, "create_telegram_test_notification", return_value=42
+        ) as create_test, patch.object(live, "get_db", return_value=connection):
+            response = client.post(
+                "/api/notifications/telegram/test",
+                headers={"Origin": "http://localhost", "Idempotency-Key": "telegram-test:request-1234"},
+                json={},
+            )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json, {"success": True})
-        self.assertEqual(send.call_args.args[2], "LiveYours test notification: Telegram delivery is configured.")
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json, {"success": True, "notification_id": 42, "delivery_status": "queued"})
+        create_test.assert_called_once_with(unittest.mock.ANY, "telegram-test:request-1234")
+
+    def test_retry_is_blocked_when_telegram_delivery_outcome_is_unknown(self):
+        from unittest.mock import MagicMock
+
+        client = live.app.test_client()
+        with client.session_transaction() as session:
+            session["authenticated"] = True
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [
+            {"job_type": "telegram_notification", "payload": {"notification_id": 42}},
+            {"status": "failed", "last_error_code": "telegram_delivery_unknown"},
+        ]
+        with patch.object(live, "get_db", return_value=connection):
+            response = client.post("/api/background-jobs/7/retry", headers={"Origin": "http://localhost"}, json={})
+
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(any("UPDATE background_jobs" in call.args[0] for call in cursor.execute.call_args_list))
 
 
 if __name__ == "__main__":

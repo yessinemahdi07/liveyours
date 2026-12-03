@@ -288,7 +288,12 @@ export interface ApplicationDocumentVersion {
   created_at: string;
 }
 
-export type NotificationType = "application_deadline" | "application_follow_up";
+export type NotificationType = "application_deadline" | "application_follow_up" | "opportunity_match" | "application_status" | "ingestion_summary" | "automation_failure" | "telegram_test";
+export interface NotificationPreference {
+  notification_type: NotificationType;
+  in_app_enabled: boolean;
+  telegram_enabled: boolean;
+}
 export interface InAppNotification {
   id: number;
   notification_type: NotificationType;
@@ -297,7 +302,7 @@ export interface InAppNotification {
   target_path: string;
   created_at: string;
   read_at: string | null;
-  telegram_delivery_status?: "queued" | "sent" | "failed" | null;
+  telegram_delivery_status?: "queued" | "sending" | "sent" | "failed" | null;
 }
 
 export interface TelegramNotificationStatus {

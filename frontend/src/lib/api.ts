@@ -7,7 +7,7 @@ import type {
   CandidateProfile, CandidateProfileResponse, OpportunityRequirement, ReadinessAssessment, RoadmapAction,
   RegisteredOpportunitySource, OpportunitySourceRun,
   ApplicationEvent, ApplicationRecord, ApplicationStatus, ApplicationDocumentVersion, ApplicationDocumentType,
-  InAppNotification, BackgroundJob, BackgroundJobStatus, TelegramNotificationStatus,
+  InAppNotification, NotificationPreference, NotificationType, BackgroundJob, BackgroundJobStatus, TelegramNotificationStatus,
 } from "./contracts";
 import { OPPORTUNITY_CATEGORIES } from "./opportunities";
 
@@ -276,15 +276,37 @@ export const api = {
     (value): value is { notifications: InAppNotification[]; unread_count: number } => isRecord(value)
       && Array.isArray(value.notifications) && value.notifications.every(isInAppNotification) && isNumber(value.unread_count),
   ),
+  getNotificationPreferences: () => requestObject<{ preferences: NotificationPreference[] }>(
+    "/api/notifications/preferences",
+    (value): value is { preferences: NotificationPreference[] } => isRecord(value)
+      && Array.isArray(value.preferences) && value.preferences.every((item) => isRecord(item)
+        && typeof item.notification_type === "string"
+        && ["application_deadline", "application_follow_up", "opportunity_match", "application_status", "ingestion_summary", "automation_failure", "telegram_test"].includes(item.notification_type)
+        && typeof item.in_app_enabled === "boolean" && typeof item.telegram_enabled === "boolean"),
+  ),
+  updateNotificationPreference: (type: NotificationType, update: Partial<Pick<NotificationPreference, "in_app_enabled" | "telegram_enabled">>) =>
+    requestObject<{ preference: NotificationPreference }>(
+      `/api/notifications/preferences/${encodeURIComponent(type)}`,
+      (value): value is { preference: NotificationPreference } => isRecord(value) && isRecord(value.preference)
+        && value.preference.notification_type === type
+        && typeof value.preference.in_app_enabled === "boolean" && typeof value.preference.telegram_enabled === "boolean",
+      { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(update) },
+    ),
   getTelegramNotificationStatus: () => requestObject<TelegramNotificationStatus>(
     "/api/notifications/telegram/status",
     (value): value is TelegramNotificationStatus => isRecord(value)
       && typeof value.enabled === "boolean" && typeof value.configured === "boolean" && typeof value.ready === "boolean",
   ),
-  sendTelegramTestNotification: () => requestObject<{ success: true }>(
+  sendTelegramTestNotification: () => requestObject<{ success: true; notification_id: number; delivery_status: "queued" | "sending" | "sent" | "failed" }>(
     "/api/notifications/telegram/test",
-    (value): value is { success: true } => isRecord(value) && value.success === true,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+    (value): value is { success: true; notification_id: number; delivery_status: "queued" | "sending" | "sent" | "failed" } =>
+      isRecord(value) && value.success === true && isNumber(value.notification_id)
+      && ["queued", "sending", "sent", "failed"].includes(String(value.delivery_status)),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": `telegram-test:${crypto.randomUUID()}` },
+      body: "{}",
+    },
   ),
   markNotificationRead: (id: number) => requestObject<{ notification: InAppNotification }>(
     `/api/notifications/${id}/read`,
@@ -355,11 +377,11 @@ function isApplicationDocumentVersion(value: unknown): value is ApplicationDocum
 
 function isInAppNotification(value: unknown): value is InAppNotification {
   return isRecord(value) && isNumber(value.id)
-    && (value.notification_type === "application_deadline" || value.notification_type === "application_follow_up")
+    && ["application_deadline", "application_follow_up", "opportunity_match", "application_status", "ingestion_summary", "automation_failure", "telegram_test"].includes(String(value.notification_type))
     && isText(value.title) && isText(value.body) && isText(value.target_path)
     && isText(value.created_at) && isNullableText(value.read_at)
     && (value.telegram_delivery_status === undefined || value.telegram_delivery_status === null
-      || ["queued", "sent", "failed"].includes(String(value.telegram_delivery_status)));
+      || ["queued", "sending", "sent", "failed"].includes(String(value.telegram_delivery_status)));
 }
 
 function isBackgroundJob(value: unknown): value is BackgroundJob {

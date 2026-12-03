@@ -60,7 +60,7 @@ class TelegramAdapterTests(unittest.TestCase):
             self.assertFalse(raised.exception.retryable)
             self.assertNotIn("sensitive provider detail", str(raised.exception))
 
-    def test_network_timeout_is_retryable_without_disclosing_request_url(self):
+    def test_network_timeout_is_not_retried_to_avoid_ambiguous_duplicate_delivery(self):
         token = "123456:synthetic-token-value-for-tests"
         with patch(
             "liveyours.telegram.requests.post",
@@ -69,9 +69,26 @@ class TelegramAdapterTests(unittest.TestCase):
             with self.assertRaises(TelegramDeliveryError) as raised:
                 send_telegram_message(token, "123456789", "Hello")
 
-        self.assertEqual(raised.exception.category, "telegram_network_error")
-        self.assertTrue(raised.exception.retryable)
+        self.assertEqual(raised.exception.category, "telegram_delivery_unknown")
+        self.assertFalse(raised.exception.retryable)
         self.assertNotIn(token, str(raised.exception))
+
+    def test_provider_5xx_is_not_retried_when_delivery_outcome_is_ambiguous(self):
+        response = Mock(status_code=500, headers={})
+        with patch("liveyours.telegram.requests.post", return_value=response):
+            with self.assertRaises(TelegramDeliveryError) as raised:
+                send_telegram_message("123456:synthetic-token-value-for-tests", "123456789", "Hello")
+        self.assertEqual(raised.exception.category, "telegram_delivery_unknown")
+        self.assertFalse(raised.exception.retryable)
+
+    def test_malformed_success_response_is_not_retried_when_delivery_may_have_succeeded(self):
+        response = Mock(status_code=200, headers={})
+        response.json.return_value = {"ok": True}
+        with patch("liveyours.telegram.requests.post", return_value=response):
+            with self.assertRaises(TelegramDeliveryError) as raised:
+                send_telegram_message("123456:synthetic-token-value-for-tests", "123456789", "Hello")
+        self.assertEqual(raised.exception.category, "telegram_delivery_unknown")
+        self.assertFalse(raised.exception.retryable)
 
 
 if __name__ == "__main__":

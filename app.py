@@ -77,6 +77,11 @@ from liveyours.background_jobs import (
     scheduler_token_matches,
 )
 from liveyours.telegram import TelegramDeliveryError, send_telegram_message, telegram_configuration_is_valid
+from liveyours.notifications import (
+    NOTIFICATION_CATEGORIES,
+    create_notification,
+    create_telegram_test_notification,
+)
 from liveyours.login_throttle import LoginAttemptLimiter, settings_from_environment
 from liveyours.env_check import session_secret_is_adequate
 
@@ -1193,6 +1198,16 @@ def _persist_opportunity_feed_run(source, run_id, entries, discovered_count, fee
                 (source_id,),
             )
             result = _ingestion_run_response(cur, run_id)
+            if created_count:
+                create_notification(
+                    cur,
+                    notification_type="ingestion_summary",
+                    title="New opportunities ready for review",
+                    body=f"A registered feed check added {created_count} new candidate(s) for review.",
+                    target_path="/opportunities",
+                    idempotency_key=f"ingestion-summary:{run_id}",
+                    telegram_enabled=_telegram_notifications_ready(),
+                )
     return result
 
 
@@ -1690,6 +1705,15 @@ def promote_opportunity_ingestion_item(item_id):
                    WHERE id = %s""",
                 (opportunity_id, item_id),
             )
+            create_notification(
+                cur,
+                notification_type="opportunity_match",
+                title=f"New opportunity: {data['title']}"[:160],
+                body="A reviewed opportunity was added to your tracker. Check its eligibility, funding, and deadline.",
+                target_path="/opportunities",
+                idempotency_key=f"opportunity-promoted:{opportunity_id}",
+                telegram_enabled=_telegram_notifications_ready(),
+            )
             return jsonify({"opportunity_id": opportunity_id, "replayed": False}), 201
 
 
@@ -1831,8 +1855,24 @@ def update_application(application_id):
                 )
                 if "status" in updates and updates["status"] != existing["status"]:
                     cur.execute(
-                        "INSERT INTO application_events (application_id, event_type, content) VALUES (%s, 'outcome', %s)",
+                        "INSERT INTO application_events (application_id, event_type, content) VALUES (%s, 'outcome', %s) RETURNING id",
                         (application_id, f"Status changed to {updates['status']}.")
+                    )
+                    event_id = cur.fetchone()["id"]
+                    cur.execute(
+                        "SELECT o.title AS opportunity_title FROM applications a JOIN opportunities o ON o.id = a.opportunity_id WHERE a.id = %s",
+                        (application_id,),
+                    )
+                    opportunity = cur.fetchone()
+                    opportunity_title = (opportunity or {}).get("opportunity_title") or "your saved opportunity"
+                    create_notification(
+                        cur,
+                        notification_type="application_status",
+                        title=f"Application update: {opportunity_title}"[:160],
+                        body=f"Application status changed to {updates['status'].replace('_', ' ')}.",
+                        target_path=f"/applications?application={application_id}",
+                        idempotency_key=f"application-status:{application_id}:event:{event_id}",
+                        telegram_enabled=_telegram_notifications_ready(),
                     )
                 updated = _application_response(cur, application_id)
         return jsonify({"application": updated})
@@ -2102,12 +2142,12 @@ def _telegram_notifications_ready():
 def _execute_telegram_notification(notification_id):
     if not isinstance(notification_id, int) or isinstance(notification_id, bool) or notification_id <= 0:
         raise RuntimeError("invalid_notification_job")
-    configuration_error = False
+    delivery_error = None
     text = ""
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """SELECT delivery.status, notification.title, notification.body
+                """SELECT delivery.status, delivery.last_error_code, notification.title, notification.body
                      FROM notification_deliveries AS delivery
                      JOIN in_app_notifications AS notification ON notification.id = delivery.notification_id
                     WHERE delivery.notification_id = %s FOR UPDATE OF delivery""",
@@ -2118,25 +2158,39 @@ def _execute_telegram_notification(notification_id):
                 raise RuntimeError("notification_delivery_missing")
             if delivery["status"] == "sent":
                 return {"notification_id": notification_id, "delivery_status": "sent", "already_sent": True}
-            if not _telegram_notifications_ready():
+            if delivery["status"] == "sending":
+                cur.execute(
+                    """UPDATE notification_deliveries SET status = 'failed',
+                               last_error_code = 'telegram_delivery_unknown', sending_at = NULL,
+                               updated_at = CURRENT_TIMESTAMP
+                         WHERE notification_id = %s AND status = 'sending'""",
+                    (notification_id,),
+                )
+                delivery_error = TelegramDeliveryError("telegram_delivery_unknown", retryable=False)
+            elif delivery["status"] == "failed":
+                delivery_error = TelegramDeliveryError(
+                    delivery.get("last_error_code") or "telegram_delivery_failed", retryable=False
+                )
+            elif not _telegram_notifications_ready():
                 cur.execute(
                     """UPDATE notification_deliveries SET status = 'failed',
                                last_error_code = 'telegram_not_configured', updated_at = CURRENT_TIMESTAMP
-                         WHERE notification_id = %s""",
+                         WHERE notification_id = %s AND status = 'queued'""",
                     (notification_id,),
                 )
-                configuration_error = True
+                delivery_error = TelegramDeliveryError("telegram_not_configured", retryable=False)
             else:
                 cur.execute(
-                    """UPDATE notification_deliveries SET attempt_count = attempt_count + 1,
-                               last_error_code = NULL, updated_at = CURRENT_TIMESTAMP
-                         WHERE notification_id = %s""",
+                    """UPDATE notification_deliveries SET status = 'sending', sending_at = CURRENT_TIMESTAMP,
+                               attempt_count = attempt_count + 1, last_error_code = NULL,
+                               updated_at = CURRENT_TIMESTAMP
+                         WHERE notification_id = %s AND status = 'queued'""",
                     (notification_id,),
                 )
                 text = f"{delivery['title']}\n{delivery['body']}"[:4096]
 
-    if configuration_error:
-        raise TelegramDeliveryError("telegram_not_configured", retryable=False)
+    if delivery_error:
+        raise delivery_error
 
     try:
         result = send_telegram_message(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, text)
@@ -2145,7 +2199,7 @@ def _execute_telegram_notification(notification_id):
             with conn.cursor() as cur:
                 cur.execute(
                     """UPDATE notification_deliveries SET status = CASE WHEN %s THEN 'queued' ELSE 'failed' END,
-                               last_error_code = %s, updated_at = CURRENT_TIMESTAMP
+                               sending_at = NULL, last_error_code = %s, updated_at = CURRENT_TIMESTAMP
                          WHERE notification_id = %s""",
                     (exc.retryable, exc.category[:80], notification_id),
                 )
@@ -2155,8 +2209,9 @@ def _execute_telegram_notification(notification_id):
         with conn.cursor() as cur:
             cur.execute(
                 """UPDATE notification_deliveries SET status = 'sent', telegram_message_id = %s,
-                           last_error_code = NULL, sent_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-                     WHERE notification_id = %s AND status = 'queued'""",
+                           last_error_code = NULL, sending_at = NULL,
+                           sent_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+                     WHERE notification_id = %s AND status = 'sending'""",
                 (result["message_id"], notification_id),
             )
             if cur.rowcount != 1:
@@ -2198,6 +2253,25 @@ def _finish_background_job(
                 )
             if cur.rowcount != 1:
                 raise RuntimeError("job_lease_lost")
+            if failed and (permanent or job["attempts"] >= job["max_attempts"]):
+                if job["job_type"] == "telegram_notification":
+                    notification_id = (job.get("payload") or {}).get("notification_id")
+                    cur.execute(
+                        """UPDATE notification_deliveries SET status = 'failed', last_error_code = %s,
+                                   sending_at = NULL, updated_at = CURRENT_TIMESTAMP
+                             WHERE notification_id = %s AND status IN ('queued', 'sending')""",
+                        (error_code[:80], notification_id),
+                    )
+                else:
+                    create_notification(
+                        cur,
+                        notification_type="automation_failure",
+                        title="A scheduled task needs attention",
+                        body=f"A {job['job_type'].replace('_', ' ')} task failed after its configured retries.",
+                        target_path="/automation",
+                        idempotency_key=f"background-job-failure:{job['id']}",
+                        telegram_enabled=_telegram_notifications_ready(),
+                    )
 
 
 def run_scheduler_tick():
@@ -2301,6 +2375,25 @@ def retry_background_job(job_id):
         with get_db() as conn:
             with conn.cursor() as cur:
                 cur.execute(
+                    "SELECT job_type, payload FROM background_jobs WHERE id = %s AND status = 'dead' FOR UPDATE",
+                    (job_id,),
+                )
+                existing = cur.fetchone()
+                if not existing:
+                    return jsonify({"error": "Only dead jobs can be manually retried."}), 409
+                if existing["job_type"] == "telegram_notification":
+                    notification_id = (existing.get("payload") or {}).get("notification_id")
+                    cur.execute(
+                        "SELECT status, last_error_code FROM notification_deliveries WHERE notification_id = %s",
+                        (notification_id,),
+                    )
+                    delivery = cur.fetchone()
+                    if delivery and (
+                        delivery["status"] == "sending"
+                        or delivery["last_error_code"] == "telegram_delivery_unknown"
+                    ):
+                        return jsonify({"error": "Telegram did not confirm the delivery outcome; retry is blocked to prevent a duplicate."}), 409
+                cur.execute(
                     """UPDATE background_jobs
                           SET status = 'queued', attempts = 0, available_at = CURRENT_TIMESTAMP,
                               lease_owner = NULL, lease_expires_at = NULL, last_error_code = NULL,
@@ -2341,16 +2434,69 @@ def list_notifications():
                          FROM in_app_notifications AS notification
                          LEFT JOIN notification_deliveries AS delivery
                            ON delivery.notification_id = notification.id
-                        WHERE (%s = FALSE OR read_at IS NULL)
+                         JOIN notification_preferences AS preference
+                           ON preference.notification_type = notification.notification_type
+                        WHERE preference.in_app_enabled = TRUE
+                          AND (%s = FALSE OR notification.read_at IS NULL)
                         ORDER BY notification.created_at DESC, notification.id DESC LIMIT 100""",
                     (unread_only,),
                 )
                 rows = [dict(row) for row in cur.fetchall()]
-                cur.execute("SELECT COUNT(*) AS count FROM in_app_notifications WHERE read_at IS NULL")
+                cur.execute(
+                    """SELECT COUNT(*) AS count FROM in_app_notifications AS notification
+                         JOIN notification_preferences AS preference
+                           ON preference.notification_type = notification.notification_type
+                        WHERE notification.read_at IS NULL AND preference.in_app_enabled = TRUE"""
+                )
                 unread_count = cur.fetchone()["count"]
         return jsonify({"notifications": rows, "unread_count": unread_count})
     except Exception:
         return jsonify({"error": "Notifications are temporarily unavailable."}), 503
+
+
+@app.route('/api/notifications/preferences', methods=['GET'])
+def get_notification_preferences():
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT notification_type, in_app_enabled, telegram_enabled
+                         FROM notification_preferences ORDER BY notification_type"""
+                )
+                preferences = [dict(row) for row in cur.fetchall()]
+        return jsonify({"preferences": preferences})
+    except Exception:
+        return jsonify({"error": "Notification preferences are temporarily unavailable."}), 503
+
+
+@app.route('/api/notifications/preferences/<notification_type>', methods=['PATCH'])
+def update_notification_preferences(notification_type):
+    if notification_type not in {item["type"] for item in NOTIFICATION_CATEGORIES}:
+        return jsonify({"error": "Unknown notification category."}), 404
+    payload = request.get_json(silent=True)
+    allowed = {"in_app_enabled", "telegram_enabled"}
+    if not isinstance(payload, dict) or not payload or set(payload) - allowed or any(
+        not isinstance(value, bool) for value in payload.values()
+    ):
+        return jsonify({"error": "Provide one or more boolean notification preferences."}), 400
+    assignments = ", ".join(f"{key} = %s" for key in payload)
+    values = [payload[key] for key in payload]
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""UPDATE notification_preferences
+                           SET {assignments}, updated_at = CURRENT_TIMESTAMP
+                         WHERE notification_type = %s
+                         RETURNING notification_type, in_app_enabled, telegram_enabled""",
+                    (*values, notification_type),
+                )
+                preference = cur.fetchone()
+                if not preference:
+                    return jsonify({"error": "Notification preference not found."}), 404
+        return jsonify({"preference": dict(preference)})
+    except Exception:
+        return jsonify({"error": "Notification preference could not be updated."}), 503
 
 
 @app.route('/api/notifications/telegram/status', methods=['GET'])
@@ -2367,15 +2513,22 @@ def telegram_notification_status():
 def send_telegram_test_notification():
     if not _telegram_notifications_ready():
         return jsonify({"error": "Telegram is disabled or its server-side configuration is incomplete."}), 409
+    idempotency_key = request.headers.get("Idempotency-Key", "").strip()
+    if not re.fullmatch(r"telegram-test:[A-Za-z0-9._:-]{8,128}", idempotency_key):
+        return jsonify({"error": "A valid Idempotency-Key header is required."}), 400
     try:
-        send_telegram_message(
-            TELEGRAM_BOT_TOKEN,
-            TELEGRAM_CHAT_ID,
-            "LiveYours test notification: Telegram delivery is configured.",
-        )
-        return jsonify({"success": True})
-    except TelegramDeliveryError as exc:
-        return jsonify({"error": "Telegram test delivery failed.", "error_code": exc.category}), 502
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                notification_id = create_telegram_test_notification(cur, idempotency_key)
+                cur.execute("SELECT status FROM notification_deliveries WHERE notification_id = %s", (notification_id,))
+                delivery = cur.fetchone()
+                if not delivery:
+                    raise RuntimeError("notification_delivery_missing")
+        status = delivery["status"]
+        response_status = 200 if status in {"sent", "failed"} else 202
+        return jsonify({"success": True, "notification_id": notification_id, "delivery_status": status}), response_status
+    except Exception:
+        return jsonify({"error": "Telegram test notification could not be queued."}), 503
 
 
 @app.route('/api/notifications/<int:notification_id>/read', methods=['POST'])
