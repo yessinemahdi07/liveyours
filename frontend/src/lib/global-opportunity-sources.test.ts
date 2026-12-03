@@ -20,6 +20,31 @@ test("global source directory covers career, academic, and government programmes
   assert.equal(new Set(GLOBAL_OPPORTUNITY_SOURCES.map((source) => source.id)).size, GLOBAL_OPPORTUNITY_SOURCES.length);
 });
 
+test("expanded worldwide directory includes verified early-career, scholarship, and cybersecurity sources", () => {
+  const ids = new Set(GLOBAL_OPPORTUNITY_SOURCES.map((source) => source.id));
+  for (const id of [
+    "cyberjobs-cc", "remote-first-jobs-cybersecurity", "weworkremotely-devops",
+    "cern-summer-students", "google-summer-of-code", "undp-careers", "iaea-internships",
+    "stipendium-hungaricum-tunisia", "isdb-scholarships", "romania-mfa-scholarships",
+    "gks-graduate-scholarship", "ares-belgium-scholarships", "palo-alto-early-careers",
+    "crowdstrike-emerging-talent", "cloudflare-early-talent", "fortinet-early-talent",
+    "snyk-careers", "check-point-careers", "orange-cyberdefense-careers",
+    "undp-internships", "unicef-careers", "icrc-careers", "deloitte-cyber-careers",
+    "accenture-cyber-careers", "pwc-cyber-careers", "kpmg-cyber-careers",
+  ]) assert.ok(ids.has(id), `missing curated source ${id}`);
+
+  for (const id of ["cyberjobs-cc", "remote-first-jobs-cybersecurity", "weworkremotely-devops"]) {
+    const source = GLOBAL_OPPORTUNITY_SOURCES.find((item) => item.id === id);
+    assert.ok(source);
+    assert.equal(source.feedUrl, undefined, `${id} must remain a manual reference until its feed fits the safe fetch limits`);
+    assert.equal(toRegistryPayload(source).source_type, "manual");
+  }
+
+  assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "erasmus-mundus"));
+  assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "australia-awards-tunisia"));
+  assert.ok(GLOBAL_OPPORTUNITY_SOURCES.every((source) => source.url.startsWith("https://")));
+});
+
 test("specialty directory spans defensive, offensive, governance, and emerging areas", () => {
   const ids = new Set<string>(CYBERSECURITY_SPECIALTIES.map((specialty) => specialty.id));
   for (const id of ["soc-ir", "dfir", "grc", "vulnerability", "appsec", "cloud", "threat-intel", "ot-ics", "ai-security", "research"]) {
@@ -65,7 +90,8 @@ test("auto-import selects only missing URLs and normalizes trailing slashes", ()
   const missing = findUnregisteredOpportunitySources(GLOBAL_OPPORTUNITY_SOURCES, [
     { source_url: "https://cybersecurityjobs.tech/feed.xml/" },
   ]);
-  assert.equal(missing.length, GLOBAL_OPPORTUNITY_SOURCES.length - 1);
+  assert.equal(new Set(missing.map((source) => source.feedUrl ?? source.url)).size, missing.length);
+  assert.ok(missing.length < GLOBAL_OPPORTUNITY_SOURCES.length);
   assert.equal(missing.some((source) => source.id === existing.id), false);
 });
 

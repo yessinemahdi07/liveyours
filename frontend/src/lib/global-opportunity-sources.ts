@@ -165,6 +165,114 @@ export const GLOBAL_OPPORTUNITY_SOURCES: GlobalOpportunitySource[] = [
     id: "aneti-international", name: "ANETI International", url: "https://aneti-international.tn/", region: "Tunisia → international", group: "government", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: CYBER,
     description: "Tunisian public employment service for international job mobility and overseas vacancies.", cycle: "check", cycleLabel: "Vacancies vary", eligibilityNote: "Employer, country, work authorization and language conditions are specific to each vacancy.",
   },
+  {
+    id: "cyberjobs-cc", name: "CyberJobs.cc — global cybersecurity jobs", url: "https://cyberjobs.cc/", region: "Worldwide", group: "cybersecurity", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: CYBER,
+    description: "Cybersecurity vacancy board with roles across security operations, engineering, research and related specialties. The publisher offers an RSS feed, but this large feed is listed as a reference until it fits LiveYours' safe fetch-size limit.", cycle: "check", cycleLabel: "Live listings", eligibilityNote: "Check each posting for country, seniority, right-to-work, sponsorship and relocation terms.",
+  },
+  {
+    id: "remote-first-jobs-cybersecurity", name: "Remote First Jobs — cybersecurity search", url: "https://remotefirstjobs.com/jobs/cybersecurity", region: "Remote / international", group: "jobs", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: ["cloud", "security-engineering", "all"],
+    description: "Manual search reference for remote-first cybersecurity roles. Its published RSS route was not confirmed as fetchable by LiveYours, so this source is not auto-fetched.", cycle: "check", cycleLabel: "Live listings", eligibilityNote: "Remote does not necessarily mean work-from-anywhere; verify employer country, payroll and residency rules.",
+  },
+  {
+    id: "weworkremotely-devops", name: "We Work Remotely — DevOps & Sysadmin", url: "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs", region: "Remote / international", group: "jobs", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: ["cloud", "network", "security-engineering", "all"],
+    description: "Remote infrastructure and operations listings where cloud-security and security-engineering roles may appear. The public category feed currently exceeds LiveYours' safe fetch-size cap, so this is a manual reference.", cycle: "check", cycleLabel: "Live listings", eligibilityNote: "Confirm the employer permits hiring from Tunisia and check time-zone, residency and work authorization terms.",
+  },
+  {
+    id: "cern-summer-students", name: "CERN Summer Student Programme", url: "https://home.cern/summer-student-programme", region: "International → Switzerland", group: "academic", sourceCategory: "university", opportunityCategories: ["internships"], specialties: ["security-engineering", "network", "research", "all"], destinationCountries: ["Switzerland"],
+    description: "International summer programme for students in computing, engineering, physics and related fields; check the current CERN vacancy and application dates.", cycle: "annual", cycleLabel: "Annual call; dates vary", eligibilityNote: "CERN publishes nationality, study-year, duration and programme-specific conditions with each call; computing fit is not guaranteed to mean a cybersecurity placement.",
+  },
+  {
+    id: "google-summer-of-code", name: "Google Summer of Code", url: "https://summerofcode.withgoogle.com/", region: "Worldwide / online", group: "academic", sourceCategory: "other", opportunityCategories: ["internships", "fellowships"], specialties: ["appsec", "vulnerability", "security-engineering", "research", "all"],
+    description: "A global, mentored open-source contributor programme with stipends; it is not employment. Search participating organizations for security, privacy and infrastructure projects.", cycle: "annual", cycleLabel: "Annual programme; dates vary", eligibilityNote: "Check current age, student/recent-graduate and participation rules, and whether a participating organization has a suitable project.",
+  },
+  {
+    id: "undp-careers", name: "UNDP Careers", url: "https://jobs.undp.org/", region: "Worldwide", group: "government", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: ["grc", "security-engineering", "all"],
+    description: "United Nations Development Programme vacancy portal; search ICT, information security, digital governance and technology roles.", cycle: "check", cycleLabel: "Vacancies vary", eligibilityNote: "Nationality, language, education, experience and duty-station conditions are specific to each vacancy.",
+  },
+  {
+    id: "undp-internships", name: "UNDP Internships and People Programmes", url: "https://www.undp.org/careers/people-programmes", region: "Worldwide", group: "government", sourceCategory: "job_board", opportunityCategories: ["internships"], specialties: ["grc", "security-engineering", "all"],
+    description: "Official programme information for UNDP internships and other early-career pathways; openings appear through vacancy channels.", cycle: "check", cycleLabel: "Vacancies vary", eligibilityNote: "UNDP says internship eligibility includes final-year undergraduate students and recent graduates; confirm the current vacancy's conditions and stipend details.",
+  },
+  {
+    id: "iaea-internships", name: "IAEA Internship Programme", url: "https://www.iaea.org/about/employment/internships", region: "International → Austria and other duty stations", group: "government", sourceCategory: "job_board", opportunityCategories: ["internships"], specialties: ["security-engineering", "network", "research", "all"],
+    description: "International Atomic Energy Agency internships may include computer science, software engineering and information-technology assignments.", cycle: "check", cycleLabel: "Vacancies vary", eligibilityNote: "The IAEA states applicants must generally be at least 20 and have completed at least three years of full-time university study; apply to a specific posting and confirm current rules.",
+  },
+  {
+    id: "stipendium-hungaricum-tunisia", name: "Stipendium Hungaricum — Tunisia", url: "https://stipendiumhungaricum.hu/partners/mohesr.gov.iq/?partner=tunisia", region: "Tunisia → Hungary", group: "government", sourceCategory: "scholarship", opportunityCategories: ["masters", "phd", "scholarships"], specialties: ["security-engineering", "cloud", "network", "research", "all"], destinationCountries: ["Hungary"],
+    description: "Hungarian government scholarship route listing Tunisia as a sending partner. Search the current study-place list for computer science, IT and engineering programmes.", cycle: "annual", cycleLabel: "Annual call; national nomination dates vary", eligibilityNote: "The active Tunisian call, nomination route, available study places, language and degree prerequisites control eligibility; verify before applying.",
+  },
+  {
+    id: "isdb-scholarships", name: "Islamic Development Bank Scholarships", url: "https://www.isdb.org/scholarships/scholarship-programs", region: "Member countries and eligible communities", group: "government", sourceCategory: "scholarship", opportunityCategories: ["masters", "phd", "scholarships", "fellowships"], specialties: ["security-engineering", "cloud", "network", "research", "all"],
+    description: "Official overview of IsDB scholarship schemes, including study and research programmes; available schemes and fields differ.", cycle: "check", cycleLabel: "Check active scheme and annual call", eligibilityNote: "Eligibility depends on the specific programme, nationality/residence, degree level, field and academic requirements; use the official scheme criteria.",
+  },
+  {
+    id: "romania-mfa-scholarships", name: "Romanian MFA Scholarships", url: "https://scholarships.studyinromania.gov.ro/", region: "Worldwide → Romania", group: "government", sourceCategory: "scholarship", opportunityCategories: ["masters", "phd", "scholarships"], specialties: ["security-engineering", "cloud", "network", "research", "all"], destinationCountries: ["Romania"],
+    description: "Romanian government scholarships for non-EU applicants. Check the next call and eligible universities/programmes; Master's study is generally in Romanian, while doctoral-language arrangements vary.", cycle: "annual", cycleLabel: "Annual call; next dates to be announced", eligibilityNote: "The official call sets nationality, grades, degree level, field exclusions and language rules. The 2026–27 application window has closed.",
+  },
+  {
+    id: "gks-graduate-scholarship", name: "Global Korea Scholarship — Graduate", url: "https://www.studyinkorea.go.kr/en/plan/scholarship.do?tab=gks-tab2", region: "Worldwide → South Korea", group: "government", sourceCategory: "scholarship", opportunityCategories: ["masters", "phd", "scholarships"], specialties: ["security-engineering", "cloud", "network", "research", "all"], destinationCountries: ["South Korea"],
+    description: "South Korean government graduate scholarship with embassy and university tracks. Confirm the next annual guidelines and participating universities.", cycle: "annual", cycleLabel: "Annual call; track-specific dates vary", eligibilityNote: "Nationality, age, degree completion, grades and university/field availability are controlled by the current GKS guidelines and country quota.",
+  },
+  {
+    id: "ares-belgium-scholarships", name: "ARES International Training Scholarships", url: "https://www.ares-ac.be/en/international-training-scholarships", region: "Eligible partner countries → Belgium", group: "government", sourceCategory: "scholarship", opportunityCategories: ["masters", "scholarships", "fellowships"], specialties: ["grc", "security-engineering", "all"], destinationCountries: ["Belgium"],
+    description: "Belgian government-supported international training and study awards. Future calls may include relevant governance or digital-security training.", cycle: "annual", cycleLabel: "Next call dates vary", eligibilityNote: "Tunisia is among eligible countries, but the published scheme also requires conditions including residence/work and relevant professional experience; this is a future watch, not an assumed current fit.",
+  },
+  {
+    id: "australia-awards-tunisia", name: "Australia Awards Scholarships", url: "https://www.dfat.gov.au/people-to-people/australia-awards", region: "Participating countries → Australia", group: "government", sourceCategory: "scholarship", opportunityCategories: ["masters", "scholarships"], specialties: ["security-engineering", "cloud", "network", "all"], destinationCountries: ["Australia"],
+    description: "Australian Government development scholarships for participating partner countries; use the official country page to check whether Tunisia participates in the current intake.", cycle: "annual", cycleLabel: "Country-specific annual calls", eligibilityNote: "Country participation, development-priority fields, work experience and return-home conditions vary; Tunisian eligibility is not assumed.",
+  },
+  {
+    id: "palo-alto-early-careers", name: "Palo Alto Networks — Early in Career", url: "https://jobs.paloaltonetworks.com/en/early-in-career", region: "Worldwide; hiring country varies", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["vulnerability", "dfir", "grc", "soc-ir", "cloud", "all"],
+    description: "Official internship and early-career pathways across cybersecurity, including technical and business/security functions.", cycle: "check", cycleLabel: "Roles open throughout the year", eligibilityNote: "Programmes and eligible locations vary; verify work authorization, student status and graduation window per role.",
+  },
+  {
+    id: "crowdstrike-emerging-talent", name: "CrowdStrike — University and Emerging Talent", url: "https://www.crowdstrike.com/en-us/careers/university-interns/", region: "Worldwide; hiring country varies", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["dfir", "soc-ir", "threat-intel", "malware", "all"],
+    description: "Official internship and university pathway at a cybersecurity employer; explore detection, threat research, incident response and engineering roles.", cycle: "check", cycleLabel: "Roles open throughout the year", eligibilityNote: "Openings are location-specific and may require enrollment, particular graduation dates or local work authorization.",
+  },
+  {
+    id: "cloudflare-early-talent", name: "Cloudflare — Early Talent", url: "https://www.cloudflare.com/careers/early-talent/", region: "Worldwide; hiring country varies", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["cloud", "network", "appsec", "security-engineering", "all"],
+    description: "Official early-talent and internship information at a global internet-security and infrastructure company.", cycle: "check", cycleLabel: "Roles open throughout the year", eligibilityNote: "Check each role's location, student status, graduation window, language and work authorization requirements.",
+  },
+  {
+    id: "fortinet-early-talent", name: "Fortinet — Early Talent", url: "https://www.fortinet.com/corporate/careers/early-talent-program", region: "Worldwide; hiring country varies", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["network", "soc-ir", "cloud", "security-engineering", "all"],
+    description: "Official internship and recent-graduate programme information from a network-security employer.", cycle: "check", cycleLabel: "Roles open throughout the year", eligibilityNote: "Eligibility, internship availability and work authorization are specific to each country and posting.",
+  },
+  {
+    id: "snyk-careers", name: "Snyk Careers", url: "https://snyk.io/careers/all-jobs/", region: "International; role locations vary", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["appsec", "vulnerability", "devsecops", "security-engineering", "all"],
+    description: "Official job board for developer-security roles including application security, product security and engineering.", cycle: "check", cycleLabel: "Live vacancies", eligibilityNote: "Hiring country and remote-work eligibility are stated per role; do not assume a remote role can hire in Tunisia.",
+  },
+  {
+    id: "check-point-careers", name: "Check Point Careers", url: "https://careers.checkpoint.com/", region: "Worldwide; role locations vary", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["network", "soc-ir", "cloud", "vulnerability", "all"],
+    description: "Official global career search for security engineering, research, operations, consulting and early-career opportunities.", cycle: "check", cycleLabel: "Live vacancies", eligibilityNote: "Location, experience, language and right-to-work requirements are role-specific.",
+  },
+  {
+    id: "orange-cyberdefense-careers", name: "Orange Cyberdefense Careers", url: "https://jobs.orangecyberdefense.com/", region: "Europe and international locations", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["soc-ir", "dfir", "grc", "threat-intel", "all"],
+    description: "Official security-services careers portal; search SOC, incident response, threat intelligence, consulting and early-career roles.", cycle: "check", cycleLabel: "Live vacancies", eligibilityNote: "Language, location, clearance and work authorization requirements vary by office and role.",
+  },
+  {
+    id: "unicef-careers", name: "UNICEF Careers", url: "https://www.unicef.org/careers", region: "Worldwide", group: "government", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: ["grc", "security-engineering", "all"],
+    description: "Official UNICEF careers portal for professional and early-career roles; search information security, data protection and digital operations when available.", cycle: "check", cycleLabel: "Vacancies vary", eligibilityNote: "Nationality, education, experience, languages and duty-station conditions are defined by each vacancy.",
+  },
+  {
+    id: "icrc-careers", name: "International Committee of the Red Cross Careers", url: "https://careers.icrc.org/", region: "Worldwide", group: "government", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: ["grc", "security-engineering", "all"],
+    description: "Official international humanitarian careers portal; monitor ICT, information security and digital roles that support humanitarian operations.", cycle: "check", cycleLabel: "Vacancies vary", eligibilityNote: "Field mobility, language, experience, security and duty-station requirements vary substantially by role.",
+  },
+  {
+    id: "deloitte-cyber-careers", name: "Deloitte Cyber Careers", url: "https://www.deloitte.com/global/en/careers/job-search.html", region: "Worldwide; member-firm hiring", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["grc", "soc-ir", "iam", "cloud", "vulnerability", "all"],
+    description: "Global career search across Deloitte member firms; search cyber risk, SOC, cloud security, IAM, privacy and graduate roles.", cycle: "check", cycleLabel: "Live vacancies", eligibilityNote: "Hiring is through country/member firms; eligibility, language, qualifications and work authorization differ by jurisdiction.",
+  },
+  {
+    id: "accenture-cyber-careers", name: "Accenture Technology and Security Careers", url: "https://www.accenture.com/careers", region: "Worldwide; country-specific hiring", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["soc-ir", "grc", "cloud", "iam", "security-engineering", "all"],
+    description: "Official global careers entry point; search Security, cyber consulting, managed security, cloud and graduate opportunities by country.", cycle: "check", cycleLabel: "Live vacancies", eligibilityNote: "Applications are country-specific and may require local work authorization, language skills or client clearances.",
+  },
+  {
+    id: "pwc-cyber-careers", name: "PwC Cybersecurity Careers", url: "https://www.pwc.com/gx/en/careers.html", region: "Worldwide; member-firm hiring", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["grc", "soc-ir", "cloud", "vulnerability", "all"],
+    description: "Global PwC careers entry point; search cybersecurity, digital trust, risk, technology consulting and graduate roles in local member-firm portals.", cycle: "check", cycleLabel: "Live vacancies", eligibilityNote: "Country, language, education, client-clearance and work authorization requirements vary by local firm and posting.",
+  },
+  {
+    id: "kpmg-cyber-careers", name: "KPMG Cybersecurity Careers", url: "https://kpmg.com/xx/en/careers.html", region: "Worldwide; member-firm hiring", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: JOBS, specialties: ["grc", "soc-ir", "cloud", "iam", "all"],
+    description: "Global KPMG careers entry point; search cyber, technology risk, governance and graduate roles through country practices.", cycle: "check", cycleLabel: "Live vacancies", eligibilityNote: "Hiring is managed locally; role-specific work authorization, language and experience requirements apply.",
+  },
 ];
 
 export interface SourceFilters {
