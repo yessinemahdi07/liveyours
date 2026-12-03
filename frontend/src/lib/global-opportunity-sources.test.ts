@@ -23,7 +23,8 @@ test("global source directory covers career, academic, and government programmes
 test("expanded worldwide directory includes verified early-career, scholarship, and cybersecurity sources", () => {
   const ids = new Set(GLOBAL_OPPORTUNITY_SOURCES.map((source) => source.id));
   for (const id of [
-    "cyberjobs-cc", "remote-first-jobs-cybersecurity", "weworkremotely-devops",
+    "cyberjobs-cc", "cyberjobs-cloud-security-rss", "cyberjobs-threat-intelligence-rss",
+    "remote-first-jobs-cybersecurity", "weworkremotely-devops",
     "cern-summer-students", "google-summer-of-code", "undp-careers", "iaea-internships",
     "stipendium-hungaricum-tunisia", "isdb-scholarships", "romania-mfa-scholarships",
     "gks-graduate-scholarship", "ares-belgium-scholarships", "palo-alto-early-careers",
@@ -39,6 +40,8 @@ test("expanded worldwide directory includes verified early-career, scholarship, 
     assert.equal(source.feedUrl, undefined, `${id} must remain a manual reference until its feed fits the safe fetch limits`);
     assert.equal(toRegistryPayload(source).source_type, "manual");
   }
+  assert.equal(toRegistryPayload(GLOBAL_OPPORTUNITY_SOURCES.find((item) => item.id === "cyberjobs-cloud-security-rss")!).source_type, "rss");
+  assert.equal(toRegistryPayload(GLOBAL_OPPORTUNITY_SOURCES.find((item) => item.id === "cyberjobs-threat-intelligence-rss")!).source_type, "rss");
 
   assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "erasmus-mundus"));
   assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "australia-awards-tunisia"));

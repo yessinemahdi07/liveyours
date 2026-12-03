@@ -170,6 +170,14 @@ export const GLOBAL_OPPORTUNITY_SOURCES: GlobalOpportunitySource[] = [
     description: "Cybersecurity vacancy board with roles across security operations, engineering, research and related specialties. The publisher offers an RSS feed, but this large feed is listed as a reference until it fits LiveYours' safe fetch-size limit.", cycle: "check", cycleLabel: "Live listings", eligibilityNote: "Check each posting for country, seniority, right-to-work, sponsorship and relocation terms.",
   },
   {
+    id: "cyberjobs-cloud-security-rss", name: "CyberJobs.cc — remote cloud security RSS", url: "https://cyberjobs.cc/", feedUrl: "https://cyberjobs.cc/feeds/rss.xml?specialty=cloud-security&workplace=remote", region: "Worldwide / remote", group: "cybersecurity", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: ["cloud", "security-engineering", "all"],
+    description: "Public RSS filtered to remote cloud-security postings. The publisher's filtered feed returned within LiveYours' current response-size limit when checked; size and availability may change.", cycle: "check", cycleLabel: "Public specialty-filtered RSS", eligibilityNote: "Remote eligibility is posting-specific; confirm that the employer can hire from Tunisia and inspect the original listing.",
+  },
+  {
+    id: "cyberjobs-threat-intelligence-rss", name: "CyberJobs.cc — remote threat intelligence RSS", url: "https://cyberjobs.cc/", feedUrl: "https://cyberjobs.cc/feeds/rss.xml?specialty=threat-intelligence&workplace=remote", region: "Worldwide / remote", group: "cybersecurity", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: ["threat-intel", "all"],
+    description: "Public RSS filtered to remote threat-intelligence postings. The publisher's filtered feed returned within LiveYours' current response-size limit when checked; size and availability may change.", cycle: "check", cycleLabel: "Public specialty-filtered RSS", eligibilityNote: "Remote eligibility is posting-specific; confirm that the employer can hire from Tunisia and inspect the original listing.",
+  },
+  {
     id: "remote-first-jobs-cybersecurity", name: "Remote First Jobs — cybersecurity search", url: "https://remotefirstjobs.com/jobs/cybersecurity", region: "Remote / international", group: "jobs", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: ["cloud", "security-engineering", "all"],
     description: "Manual search reference for remote-first cybersecurity roles. Its published RSS route was not confirmed as fetchable by LiveYours, so this source is not auto-fetched.", cycle: "check", cycleLabel: "Live listings", eligibilityNote: "Remote does not necessarily mean work-from-anywhere; verify employer country, payroll and residency rules.",
   },
