@@ -24,6 +24,14 @@ test("application workspace links canonical opportunities to tracked statuses an
   assert.match(page, /Approve saved version/);
   assert.match(page, /verified/);
   assert.match(page, /Download \.txt/);
+  assert.match(page, /Download \.docx/);
+  assert.match(page, /Download \.pdf/);
+  assert.match(page, /current\.id/);
+  assert.match(page, /draft !== current\.content/);
+  const api = await readFile(new URL("./api.ts", import.meta.url), "utf8");
+  assert.match(api, /downloadApplicationDocument/);
+  assert.match(api, /format: "docx" \| "pdf"/);
+  assert.match(api, /export\.\$\{format\}/);
   assert.match(page, /violet-/);
   assert.match(app, /path="\/applications"/);
   assert.match(layout, /Applications/);

@@ -157,7 +157,7 @@ export interface RegisteredOpportunitySource {
   country: string | null;
   enabled: boolean;
   category_ids: OpportunityCategoryId[];
-  ingestion_config: { max_entries: number };
+  ingestion_config: { max_entries: number; refresh_interval_minutes: number };
   last_attempted_at: string | null;
   last_succeeded_at: string | null;
   last_status: RegisteredOpportunitySourceStatus;
@@ -286,6 +286,39 @@ export interface ApplicationDocumentVersion {
   approval_status: "draft" | "approved";
   approved_at: string | null;
   created_at: string;
+}
+
+export type NotificationType = "application_deadline" | "application_follow_up";
+export interface InAppNotification {
+  id: number;
+  notification_type: NotificationType;
+  title: string;
+  body: string;
+  target_path: string;
+  created_at: string;
+  read_at: string | null;
+  telegram_delivery_status?: "queued" | "sent" | "failed" | null;
+}
+
+export interface TelegramNotificationStatus {
+  enabled: boolean;
+  configured: boolean;
+  ready: boolean;
+}
+
+export type BackgroundJobStatus = "queued" | "running" | "retry" | "succeeded" | "dead";
+export interface BackgroundJob {
+  id: number;
+  job_type: "deadline_scan" | "source_ingestion" | "telegram_notification";
+  status: BackgroundJobStatus;
+  attempts: number;
+  max_attempts: number;
+  available_at: string;
+  last_error_code: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  result: Record<string, unknown>;
 }
 
 export interface ApplicationEvent {

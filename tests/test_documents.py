@@ -1,6 +1,10 @@
 import os
+from io import BytesIO
 from pathlib import Path
 import unittest
+from xml.etree import ElementTree
+from zipfile import ZipFile
+from pypdf import PdfReader
 from unittest.mock import patch
 
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
@@ -8,12 +12,50 @@ os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 from liveyours.application_documents import (
     DOCUMENT_TYPES,
     build_application_document,
+    build_docx_bytes,
+    build_pdf_bytes,
     validate_document_request,
 )
 import app as live
 
 
 class ApplicationDocumentTests(unittest.TestCase):
+    def test_pdf_export_is_parseable_and_contains_saved_document_text(self):
+        content = "Security role\nVerified skills: Python"
+
+        reader = PdfReader(BytesIO(build_pdf_bytes(content)))
+
+        self.assertEqual(len(reader.pages), 1)
+        self.assertIn("Security role", reader.pages[0].extract_text())
+        self.assertIn("Verified skills: Python", reader.pages[0].extract_text())
+
+    def test_pdf_export_rejects_unrepresentable_characters_instead_of_corrupting_text(self):
+        with self.assertRaisesRegex(ValueError, "Windows-1252"):
+            build_pdf_bytes("Research experience: العربية")
+
+    def test_pdf_export_creates_multiple_parseable_pages_for_long_documents(self):
+        content = "\n".join(f"Verified section {index}" for index in range(100))
+        reader = PdfReader(BytesIO(build_pdf_bytes(content)))
+
+        self.assertGreater(len(reader.pages), 1)
+        extracted = "\n".join(page.extract_text() for page in reader.pages)
+        self.assertIn("Verified section 0", extracted)
+        self.assertIn("Verified section 99", extracted)
+
+    def test_docx_export_is_a_valid_word_package_and_preserves_reviewed_text(self):
+        content = "Security role & research\n\nVerified: Python <3>"
+
+        archive = ZipFile(BytesIO(build_docx_bytes(content)))
+        document = ElementTree.fromstring(archive.read("word/document.xml"))
+        paragraphs = [
+            "".join(node.text or "" for node in paragraph.findall(".//{*}t"))
+            for paragraph in document.findall(".//{*}p")
+        ]
+
+        self.assertEqual(paragraphs, ["Security role & research", "", "Verified: Python <3>"])
+        self.assertIn("[Content_Types].xml", archive.namelist())
+        self.assertIn("_rels/.rels", archive.namelist())
+
     def test_supported_document_types_are_explicit(self):
         self.assertEqual(DOCUMENT_TYPES, {
             "cv", "cover_letter", "motivation_letter", "statement_of_purpose",
@@ -91,6 +133,8 @@ class ApplicationDocumentApiAuthTests(unittest.TestCase):
         client = live.app.test_client()
         requests = (
             ("get", "/api/applications/1/documents"),
+            ("get", "/api/applications/1/documents/1/export.docx"),
+            ("get", "/api/applications/1/documents/1/export.pdf"),
             ("post", "/api/applications/1/documents"),
             ("post", "/api/applications/1/documents/1/approve"),
             ("post", "/api/applications/1/documents/1/restore"),
@@ -100,6 +144,88 @@ class ApplicationDocumentApiAuthTests(unittest.TestCase):
                 response = getattr(client, method)(path, json={})
                 self.assertEqual(response.status_code, 401, path)
         get_db.assert_not_called()
+
+    def test_saved_document_export_returns_a_scoped_docx_attachment(self):
+        class Cursor:
+            rowcount = 1
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def execute(self, query, params):
+                self.query, self.params = query, params
+            def fetchone(self):
+                return {"document_type": "cv", "version": 2, "content": "Verified skills\nPython"}
+
+        class Connection:
+            def __init__(self): self.cursor_value = Cursor()
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def cursor(self): return self.cursor_value
+
+        client = live.app.test_client()
+        with client.session_transaction() as session:
+            session["authenticated"] = True
+        connection = Connection()
+        with patch.object(live, "get_db", return_value=connection):
+            response = client.get("/api/applications/4/documents/12/export.docx")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        self.assertIn("application-4-v2.docx", response.headers["Content-Disposition"])
+        self.assertEqual(connection.cursor_value.params, (12, 4))
+        archive = ZipFile(BytesIO(response.data))
+        self.assertIn(b"Verified skills", archive.read("word/document.xml"))
+
+    def test_saved_document_export_returns_a_scoped_pdf_attachment(self):
+        class Cursor:
+            rowcount = 1
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def execute(self, query, params): self.query, self.params = query, params
+            def fetchone(self):
+                return {"document_type": "cv", "version": 2, "content": "Verified skills: Python"}
+
+        class Connection:
+            def __init__(self): self.cursor_value = Cursor()
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def cursor(self): return self.cursor_value
+
+        client = live.app.test_client()
+        with client.session_transaction() as session:
+            session["authenticated"] = True
+        connection = Connection()
+        with patch.object(live, "get_db", return_value=connection):
+            response = client.get("/api/applications/4/documents/12/export.pdf")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "application/pdf")
+        self.assertIn("application-4-v2.pdf", response.headers["Content-Disposition"])
+        self.assertEqual(connection.cursor_value.params, (12, 4))
+        self.assertIn("Verified skills: Python", PdfReader(BytesIO(response.data)).pages[0].extract_text())
+
+    def test_pdf_export_explains_unsupported_scripts_without_returning_document_text(self):
+        class Cursor:
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def execute(self, _query, _params): pass
+            def fetchone(self): return {"document_type": "cv", "version": 2, "content": "private Arabic text"}
+
+        class Connection:
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def cursor(self): return Cursor()
+
+        client = live.app.test_client()
+        with client.session_transaction() as session:
+            session["authenticated"] = True
+        with patch.object(live, "get_db", return_value=Connection()), patch.object(
+            live, "build_pdf_bytes", side_effect=ValueError("PDF export currently supports Windows-1252 text; use DOCX for other scripts.")
+        ):
+            response = client.get("/api/applications/4/documents/12/export.pdf")
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("use DOCX for other scripts", response.json["error"])
+        self.assertNotIn("private Arabic text", response.get_data(as_text=True))
 
     def test_invalid_document_request_is_rejected_before_database_access(self):
         client = live.app.test_client()

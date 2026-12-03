@@ -7,6 +7,7 @@ import type {
   CandidateProfile, CandidateProfileResponse, OpportunityRequirement, ReadinessAssessment, RoadmapAction,
   RegisteredOpportunitySource, OpportunitySourceRun,
   ApplicationEvent, ApplicationRecord, ApplicationStatus, ApplicationDocumentVersion, ApplicationDocumentType,
+  InAppNotification, BackgroundJob, BackgroundJobStatus, TelegramNotificationStatus,
 } from "./contracts";
 import { OPPORTUNITY_CATEGORIES } from "./opportunities";
 
@@ -60,6 +61,17 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   }
 
   return payload as T;
+}
+
+async function requestBlob(url: string): Promise<Blob> {
+  const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    if (response.status === 401) window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    const message = isRecord(payload) && isText(payload.error) ? payload.error : `Request failed (${response.status})`;
+    throw new ApiError(message, response.status, payload);
+  }
+  return response.blob();
 }
 
 async function requestArray<T>(url: string, guard: Guard<T>): Promise<T[]> {
@@ -156,7 +168,7 @@ export const api = {
     (value): value is { sources: RegisteredOpportunitySource[] } => isRecord(value)
       && Array.isArray(value.sources) && value.sources.every(isRegisteredOpportunitySource),
   ),
-  createOpportunitySource: (source: Omit<RegisteredOpportunitySource, "id" | "last_attempted_at" | "last_succeeded_at" | "last_status" | "last_error_code" | "created_at" | "updated_at" | "ingestion_config"> & { max_entries: number }) =>
+  createOpportunitySource: (source: Omit<RegisteredOpportunitySource, "id" | "last_attempted_at" | "last_succeeded_at" | "last_status" | "last_error_code" | "created_at" | "updated_at" | "ingestion_config"> & { max_entries: number; refresh_interval_minutes: number }) =>
     requestObject<{ source: RegisteredOpportunitySource }>("/api/opportunity-sources", isRegisteredOpportunitySourceResponse, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(source),
     }),
@@ -169,6 +181,7 @@ export const api = {
         source_category: source.source_category, geographic_scope: source.geographic_scope,
         country: source.country, enabled: source.enabled, category_ids: source.category_ids,
         max_entries: source.ingestion_config.max_entries,
+        refresh_interval_minutes: source.ingestion_config.refresh_interval_minutes ?? 360,
       }),
     }),
   ingestOpportunitySource: (id: number, idempotencyKey: string) =>
@@ -256,6 +269,40 @@ export const api = {
       (value): value is { document: ApplicationDocumentVersion } => isRecord(value) && isApplicationDocumentVersion(value.document),
       { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
     ),
+  downloadApplicationDocument: (applicationId: number, documentId: number, format: "docx" | "pdf") =>
+    requestBlob(`/api/applications/${applicationId}/documents/${documentId}/export.${format}`),
+  getNotifications: (unreadOnly = false) => requestObject<{ notifications: InAppNotification[]; unread_count: number }>(
+    `/api/notifications${unreadOnly ? "?unread_only=true" : ""}`,
+    (value): value is { notifications: InAppNotification[]; unread_count: number } => isRecord(value)
+      && Array.isArray(value.notifications) && value.notifications.every(isInAppNotification) && isNumber(value.unread_count),
+  ),
+  getTelegramNotificationStatus: () => requestObject<TelegramNotificationStatus>(
+    "/api/notifications/telegram/status",
+    (value): value is TelegramNotificationStatus => isRecord(value)
+      && typeof value.enabled === "boolean" && typeof value.configured === "boolean" && typeof value.ready === "boolean",
+  ),
+  sendTelegramTestNotification: () => requestObject<{ success: true }>(
+    "/api/notifications/telegram/test",
+    (value): value is { success: true } => isRecord(value) && value.success === true,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+  ),
+  markNotificationRead: (id: number) => requestObject<{ notification: InAppNotification }>(
+    `/api/notifications/${id}/read`,
+    (value): value is { notification: InAppNotification } => isRecord(value) && isInAppNotification(value.notification),
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+  ),
+  markAllNotificationsRead: () => requestObject<{ updated: number }>(
+    "/api/notifications/read-all", (value): value is { updated: number } => isRecord(value) && isNumber(value.updated),
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+  ),
+  getBackgroundJobs: () => requestObject<{ jobs: BackgroundJob[] }>(
+    "/api/background-jobs", (value): value is { jobs: BackgroundJob[] } => isRecord(value)
+      && Array.isArray(value.jobs) && value.jobs.every(isBackgroundJob),
+  ),
+  retryBackgroundJob: (id: number) => requestObject<{ job: BackgroundJob }>(
+    `/api/background-jobs/${id}/retry`, (value): value is { job: BackgroundJob } => isRecord(value) && isBackgroundJob(value.job),
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+  ),
   getCandidateProfile: () => requestObject<CandidateProfileResponse>("/api/candidate/profile", isCandidateProfileResponse),
   saveCandidateProfile: (profile: CandidateProfile) => requestObject<CandidateProfileResponse>("/api/candidate/profile", isCandidateProfileResponse, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile }),
@@ -306,6 +353,24 @@ function isApplicationDocumentVersion(value: unknown): value is ApplicationDocum
     && isNullableText(value.approved_at) && isText(value.created_at);
 }
 
+function isInAppNotification(value: unknown): value is InAppNotification {
+  return isRecord(value) && isNumber(value.id)
+    && (value.notification_type === "application_deadline" || value.notification_type === "application_follow_up")
+    && isText(value.title) && isText(value.body) && isText(value.target_path)
+    && isText(value.created_at) && isNullableText(value.read_at)
+    && (value.telegram_delivery_status === undefined || value.telegram_delivery_status === null
+      || ["queued", "sent", "failed"].includes(String(value.telegram_delivery_status)));
+}
+
+function isBackgroundJob(value: unknown): value is BackgroundJob {
+  const statuses: BackgroundJobStatus[] = ["queued", "running", "retry", "succeeded", "dead"];
+  return isRecord(value) && isNumber(value.id) && ["deadline_scan", "source_ingestion", "telegram_notification"].includes(String(value.job_type))
+    && statuses.includes(value.status as BackgroundJobStatus)
+    && isNumber(value.attempts) && isNumber(value.max_attempts) && isText(value.available_at)
+    && isNullableText(value.last_error_code) && isText(value.created_at)
+    && isNullableText(value.started_at) && isNullableText(value.finished_at) && isRecord(value.result);
+}
+
 function isCandidateProfileResponse(value: unknown): value is CandidateProfileResponse {
   return isRecord(value) && isRecord(value.profile) && isRecord(value.completeness)
     && isNumber(value.completeness.percent) && (value.profile_version === null || isNumber(value.profile_version))
@@ -319,6 +384,7 @@ function isRegisteredOpportunitySource(value: unknown): value is RegisteredOppor
     && isNullableText(value.geographic_scope) && isNullableText(value.country)
     && typeof value.enabled === "boolean" && Array.isArray(value.category_ids)
     && isRecord(value.ingestion_config) && isNumber(value.ingestion_config.max_entries)
+    && (value.ingestion_config.refresh_interval_minutes === undefined || isNumber(value.ingestion_config.refresh_interval_minutes))
     && value.category_ids.every(isText) && ["never", "running", "succeeded", "partial_failure", "failed"].includes(String(value.last_status))
     && isNullableText(value.last_error_code) && isText(value.created_at) && isText(value.updated_at)
     && isNullableText(value.last_attempted_at) && isNullableText(value.last_succeeded_at);

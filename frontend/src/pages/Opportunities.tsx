@@ -275,6 +275,7 @@ export default function Opportunities() {
   const [sourceScope, setSourceScope] = useState("");
   const [sourceEnabledDraft, setSourceEnabledDraft] = useState(true);
   const [sourceMaxEntries, setSourceMaxEntries] = useState(25);
+  const [sourceRefreshMinutes, setSourceRefreshMinutes] = useState(360);
   const [sourceCategoryIds, setSourceCategoryIds] = useState<RegisteredOpportunitySource["category_ids"]>([]);
   const [editingSourceId, setEditingSourceId] = useState<number | null>(null);
   const [busySourceId, setBusySourceId] = useState<number | null>(null);
@@ -352,6 +353,7 @@ export default function Opportunities() {
     setSourceScope("");
     setSourceEnabledDraft(true);
     setSourceMaxEntries(25);
+    setSourceRefreshMinutes(360);
     setSourceCategoryIds([]);
     setEditingSourceId(null);
   };
@@ -372,6 +374,7 @@ export default function Opportunities() {
       enabled: sourceEnabledDraft,
       category_ids: sourceCategoryIds,
       max_entries: sourceMaxEntries,
+      refresh_interval_minutes: sourceRefreshMinutes,
     };
     try {
       if (editingSourceId !== null) {
@@ -401,6 +404,7 @@ export default function Opportunities() {
     setSourceScope(source.geographic_scope ?? "");
     setSourceEnabledDraft(source.enabled);
     setSourceMaxEntries(source.ingestion_config.max_entries);
+    setSourceRefreshMinutes(source.ingestion_config.refresh_interval_minutes ?? 360);
     setSourceCategoryIds(source.category_ids);
     document.getElementById("sources-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
@@ -565,6 +569,14 @@ export default function Opportunities() {
           {sourceType !== "manual" && <label className="block text-xs font-semibold text-[#514B5E]">Maximum entries per check (1–25)
             <input type="number" min={1} max={25} value={sourceMaxEntries} onChange={(event) => setSourceMaxEntries(Number(event.target.value))} className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" />
           </label>}
+          {sourceType !== "manual" && <label className="block text-xs font-semibold text-[#514B5E]">Scheduled refresh
+            <select value={sourceRefreshMinutes} onChange={(event) => setSourceRefreshMinutes(Number(event.target.value))} className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal">
+              <option value={60}>Every hour</option>
+              <option value={360}>Every 6 hours</option>
+              <option value={1440}>Daily</option>
+              <option value={10080}>Weekly</option>
+            </select>
+          </label>}
           <fieldset className="sm:col-span-2 lg:col-span-3">
             <legend className="text-xs font-semibold text-[#514B5E]">Opportunity categories</legend>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
@@ -576,7 +588,7 @@ export default function Opportunities() {
               ))}
             </div>
           </fieldset>
-          {sourceType !== "manual" && <p className="sm:col-span-2 lg:col-span-3 rounded-xl bg-[#F8F6FB] px-3 py-2 text-xs leading-5 text-[#777181]">Each feed check is capped at 512 KB, your configured entry limit (up to 25), two redirects, and 15 seconds. Entries are saved for review; no application is submitted.</p>}
+          {sourceType !== "manual" && <p className="sm:col-span-2 lg:col-span-3 rounded-xl bg-[#F8F6FB] px-3 py-2 text-xs leading-5 text-[#777181]">Scheduled checks require the Cloudflare Worker to be deployed. Each check is capped at 512 KB, your configured entry limit (up to 25), two redirects, and 15 seconds. Entries are saved for review; no application is submitted.</p>}
           {sourceType === "manual" && <p className="sm:col-span-2 lg:col-span-3 rounded-xl bg-[#F8F6FB] px-3 py-2 text-xs leading-5 text-[#777181]">For LinkedIn or other manual sources, save the public link here, then paste content above with its source URL. LiveYours does not open restricted pages.</p>}
           <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap gap-2">
             <button type="submit" disabled={busySourceId !== null} className="min-h-11 rounded-xl bg-[#7C3AED] px-5 text-sm font-semibold text-white transition hover:bg-[#6D28D9] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200 disabled:opacity-50">{busySourceId === -1 ? "Saving…" : editingSourceId === null ? "Add source" : "Save source"}</button>

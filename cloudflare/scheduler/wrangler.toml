@@ -1,0 +1,9 @@
+name = "liveyours-deadline-scheduler"
+main = "src/index.mjs"
+compatibility_date = "2026-11-18"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+# Configure LIVEYOURS_API_ORIGIN as a Worker variable and
+# SCHEDULER_SHARED_SECRET as a Worker secret in the Cloudflare dashboard.

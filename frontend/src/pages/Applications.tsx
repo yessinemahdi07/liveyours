@@ -244,6 +244,7 @@ function ApplicationDocuments({ applicationId }: { applicationId: number }) {
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -318,11 +319,26 @@ function ApplicationDocuments({ applicationId }: { applicationId: number }) {
     link.click(); URL.revokeObjectURL(url);
   };
 
+  const downloadExport = async (format: "docx" | "pdf") => {
+    if (!current || draft !== current.content) return;
+    setExporting(true); setError(""); setNotice("");
+    try {
+      const file = await api.downloadApplicationDocument(applicationId, current.id, format);
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url; link.download = `liveyours-${documentType}-application-${applicationId}-v${current.version}.${format}`;
+      link.click(); URL.revokeObjectURL(url);
+      setNotice(`Downloaded saved version ${current.version} as ${format.toUpperCase()}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not export this saved version.");
+    } finally { setExporting(false); }
+  };
+
   return (
     <details className="mt-4 rounded-2xl border border-[#EEEAF3] bg-[#FCFBFE] p-3" onToggle={(event) => { if (event.currentTarget.open && !loaded && !loading) void load(); }}>
       <summary className="min-h-9 cursor-pointer py-1 text-sm font-semibold text-violet-800">Application documents {documents.length > 0 && <span className="ml-1 text-xs font-normal text-[#777181]">{documents.length} saved version(s)</span>}</summary>
       <div className="mt-3 space-y-3">
-        <p className="text-xs leading-5 text-[#777181]">Draft scaffolds use only profile claims linked to evidence marked verified. No profile text is sent to an AI provider. Review and edit before approval; approval does not submit an application.</p>
+        <p className="text-xs leading-5 text-[#777181]">Draft scaffolds use only profile claims linked to evidence marked verified. No profile text is sent to an AI provider. Review and edit before approval; approval does not submit an application. PDF export supports Western European text; use DOCX for other writing systems.</p>
         {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-800">{error}</p>}
         {notice && <p role="status" className="rounded-lg bg-violet-50 p-2 text-xs text-violet-900">{notice}</p>}
         <label htmlFor={`application-document-type-${applicationId}`} className="block text-xs font-semibold text-[#514B5E]">Document type
@@ -334,6 +350,8 @@ function ApplicationDocuments({ applicationId }: { applicationId: number }) {
           <button type="button" disabled={busy || loading} onClick={() => void generate()} className="min-h-10 rounded-lg bg-[#7C3AED] px-3 text-xs font-semibold text-white disabled:opacity-50">{busy ? "Saving…" : "Create draft scaffold"}</button>
           <button type="button" disabled={busy || !draft.trim()} onClick={() => void save()} className="min-h-10 rounded-lg border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E] disabled:opacity-50">Save as new version</button>
           <button type="button" disabled={!draft.trim()} onClick={download} className="min-h-10 rounded-lg border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E] disabled:opacity-50">Download .txt</button>
+          <button type="button" disabled={exporting || !current || draft !== current.content} onClick={() => void downloadExport("docx")} className="min-h-10 rounded-lg border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E] disabled:opacity-50">{exporting ? "Preparing…" : "Download .docx"}</button>
+          <button type="button" disabled={exporting || !current || draft !== current.content} onClick={() => void downloadExport("pdf")} className="min-h-10 rounded-lg border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E] disabled:opacity-50">Download .pdf</button>
           <button type="button" disabled={busy || !current || current.approval_status === "approved" || draft !== current.content} onClick={() => void approve()} className="min-h-10 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-semibold text-violet-800 disabled:opacity-50">Approve saved version</button>
         </div>
         {loading ? <p role="status" className="text-xs text-[#777181]">Loading saved versions…</p> : null}

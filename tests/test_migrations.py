@@ -319,6 +319,8 @@ class OpportunitySourceMigrationTests(unittest.TestCase):
         self.assertEqual([path.name for path in pending], [
             "0008_opportunity_source_registry.sql", "0009_applications.sql",
             "0010_runtime_role.sql", "0011_application_documents.sql", "0012_application_lifecycle.sql",
+            "0013_durable_jobs_notifications.sql", "0014_scheduled_source_ingestion.sql",
+            "0015_telegram_notification_delivery.sql",
         ])
 
     def test_runtime_role_migration_is_non_login_and_keeps_migration_schema_private(self):
@@ -343,6 +345,52 @@ class OpportunitySourceMigrationTests(unittest.TestCase):
                 self.assertIn(f"'{status}'", sql)
         self.assertNotIn("update applications", sql)
         self.assertNotIn("delete from applications", sql)
+
+    def test_durable_jobs_and_notifications_are_idempotent_and_runtime_protected(self):
+        path = Path(__file__).resolve().parents[1] / "migrations" / "0013_durable_jobs_notifications.sql"
+        sql = path.read_text(encoding="utf-8").lower()
+        for marker in (
+            "create table background_jobs",
+            "unique (job_type, idempotency_key)",
+            "create index background_jobs_claim_idx",
+            "create table in_app_notifications",
+            "idempotency_key text not null unique",
+            "enable row level security",
+            "create policy background_jobs_runtime_access",
+            "create policy in_app_notifications_runtime_access",
+            "from anon",
+            "from authenticated",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, sql)
+        self.assertNotIn("drop table", sql)
+        self.assertNotIn("delete from", sql)
+
+    def test_scheduled_source_migration_bounds_refresh_and_extends_job_types(self):
+        path = Path(__file__).resolve().parents[1] / "migrations" / "0014_scheduled_source_ingestion.sql"
+        sql = path.read_text(encoding="utf-8").lower()
+        self.assertIn("refresh_interval_minutes", sql)
+        self.assertIn("between 60 and 10080", sql)
+        self.assertIn("'source_ingestion'", sql)
+        self.assertIn("background_jobs_active_source_idx", sql)
+        self.assertNotIn("drop table", sql)
+        self.assertNotIn("delete from", sql)
+
+    def test_telegram_delivery_migration_is_opt_in_and_private(self):
+        path = Path(__file__).resolve().parents[1] / "migrations" / "0015_telegram_notification_delivery.sql"
+        sql = path.read_text(encoding="utf-8").lower()
+        for marker in (
+            "'telegram_notification'",
+            "create table notification_deliveries",
+            "references in_app_notifications(id) on delete cascade",
+            "enable row level security",
+            "create policy notification_deliveries_runtime_access",
+            "grant select, insert, update, delete on table notification_deliveries to liveyours_runtime",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, sql)
+        self.assertNotIn("drop table", sql)
+        self.assertNotIn("delete from", sql)
 
 
 if __name__ == "__main__":

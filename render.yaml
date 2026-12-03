@@ -62,3 +62,13 @@ services:
         value: "true"
       - key: CLOUD_AI_FALLBACK
         value: "true"
+      - key: SCHEDULER_SHARED_SECRET
+        sync: false
+      - key: LIVEYOURS_TIMEZONE
+        value: Africa/Tunis
+      - key: TELEGRAM_NOTIFICATIONS_ENABLED
+        value: "false"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false

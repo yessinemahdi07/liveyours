@@ -61,6 +61,10 @@ test("source registry lives inside the established Opportunities page and keeps 
   assert.match(page, /Manual link or pasted source/);
   assert.match(page, /Paste content/);
   assert.match(page, /Check feed/);
+  assert.match(page, /Scheduled refresh/);
+  assert.match(page, /Every 6 hours/);
+  assert.match(page, /refresh_interval_minutes/);
+  assert.match(page, /Cloudflare Worker to be deployed/);
   assert.match(page, /History/);
   assert.match(page, /text-violet-700/);
   assert.match(page, /border-\[#EAE5F2\]/);

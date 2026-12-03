@@ -16,6 +16,8 @@ const Completed = lazy(() => import("./pages/Completed"));
 const Opportunities = lazy(() => import("./pages/Opportunities"));
 const Candidate = lazy(() => import("./pages/Candidate"));
 const Applications = lazy(() => import("./pages/Applications"));
+const Notifications = lazy(() => import("./pages/Notifications"));
+const Automation = lazy(() => import("./pages/Automation"));
 
 type AuthState = "checking" | "authenticated" | "unauthenticated" | "unavailable";
 
@@ -96,6 +98,8 @@ function App() {
             <Route path="/opportunities" element={<Opportunities />} />
             <Route path="/candidate" element={<Candidate />} />
             <Route path="/applications" element={<Applications />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/automation" element={<Automation />} />
           </Routes>
         </Suspense>
       </Layout>

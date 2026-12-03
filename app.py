@@ -9,11 +9,13 @@ import secrets
 import uuid
 import threading
 import time
+from io import BytesIO
 from contextlib import contextmanager
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime, timedelta
-from flask import Flask, request, jsonify, send_from_directory, Response, session
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from flask import Flask, request, jsonify, send_file, send_from_directory, Response, session
 from dotenv import load_dotenv
 from urllib.parse import urlparse, urlsplit
 from werkzeug.utils import secure_filename
@@ -53,11 +55,28 @@ from liveyours.applications import (
     validate_application_payload,
 )
 from liveyours.application_documents import (
+    DOCX_MIME_TYPE,
+    PDF_MIME_TYPE,
     MAX_DOCUMENT_CHARS,
     MAX_DOCUMENT_VERSIONS,
     build_application_document,
+    build_docx_bytes,
+    build_pdf_bytes,
     validate_document_request,
 )
+from liveyours.background_jobs import (
+    claim_next_job,
+    create_due_notifications,
+    DEFAULT_SOURCE_REFRESH_MINUTES,
+    enqueue_deadline_scan,
+    enqueue_due_source_ingestions,
+    MAX_SOURCE_REFRESH_MINUTES,
+    SOURCE_FETCH_COOLDOWN_SECONDS,
+    MIN_SOURCE_REFRESH_MINUTES,
+    retry_delay_seconds,
+    scheduler_token_matches,
+)
+from liveyours.telegram import TelegramDeliveryError, send_telegram_message, telegram_configuration_is_valid
 from liveyours.login_throttle import LoginAttemptLimiter, settings_from_environment
 from liveyours.env_check import session_secret_is_adequate
 
@@ -86,6 +105,11 @@ LOGIN_FAILURE_LIMIT = _LOGIN_THROTTLE_SETTINGS.limit
 LOGIN_FAILURE_WINDOW_SECONDS = _LOGIN_THROTTLE_SETTINGS.window_seconds
 LOGIN_FAILURE_MAX_CLIENTS = _LOGIN_THROTTLE_SETTINGS.max_clients
 RENDER_DEPLOYMENT = os.environ.get("RENDER") == "true"
+SCHEDULER_SHARED_SECRET = os.environ.get("SCHEDULER_SHARED_SECRET", "")
+TELEGRAM_NOTIFICATIONS_ENABLED = os.environ.get("TELEGRAM_NOTIFICATIONS_ENABLED", "false").lower() == "true"
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+LIVEYOURS_TIMEZONE = os.environ.get("LIVEYOURS_TIMEZONE", "Africa/Tunis")
 _LOGIN_THROTTLER = LoginAttemptLimiter(_LOGIN_THROTTLE_SETTINGS)
 CLOUD_AI_FALLBACK = os.environ.get("CLOUD_AI_FALLBACK", "false").lower() in ("1", "true", "yes")
 if os.environ.get("RENDER") == "true" and not APP_PASSWORD:
@@ -172,9 +196,20 @@ def request_is_authenticated():
     record_login_failure(client_key)
     return request_is_local_development()
 
+
+def scheduler_request_is_authorized():
+    if request.path != "/api/internal/scheduler/tick" or request.method != "POST":
+        return False
+    scheme, separator, token = request.headers.get("Authorization", "").partition(" ")
+    return bool(separator and scheme.lower() == "bearer") and scheduler_token_matches(
+        SCHEDULER_SHARED_SECRET, token.strip()
+    )
+
 @app.before_request
 def require_dashboard_auth():
     if request.path in {"/healthz", "/api/auth/session", "/api/auth/login"}:
+        return None
+    if scheduler_request_is_authorized():
         return None
     # Serve the public application shell so the React sign-in screen can render.
     # All private data remains behind this check at the API boundary.
@@ -236,6 +271,8 @@ def logout():
 @app.before_request
 def protect_browser_mutations():
     if request.path.startswith("/api/") and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        if scheduler_request_is_authorized():
+            return None
         origin = request.headers.get("Origin")
         if not origin or (urlparse(origin).netloc.lower() != request.host.lower()):
             return jsonify({"error": "Cross-origin request rejected."}), 403
@@ -789,7 +826,10 @@ def _validate_source_payload(payload, *, partial=False):
     max_entries = payload.get("max_entries", 25)
     if isinstance(max_entries, bool) or not isinstance(max_entries, int) or not 1 <= max_entries <= 25:
         raise ValueError("Maximum entries per check must be between 1 and 25.")
-    result["ingestion_config"] = {"max_entries": max_entries}
+    refresh_interval = payload.get("refresh_interval_minutes", DEFAULT_SOURCE_REFRESH_MINUTES)
+    if isinstance(refresh_interval, bool) or not isinstance(refresh_interval, int) or not MIN_SOURCE_REFRESH_MINUTES <= refresh_interval <= MAX_SOURCE_REFRESH_MINUTES:
+        raise ValueError("Refresh interval must be between 60 and 10,080 minutes.")
+    result["ingestion_config"] = {"max_entries": max_entries, "refresh_interval_minutes": refresh_interval}
     if "enabled" in payload:
         if not isinstance(payload["enabled"], bool):
             raise ValueError("Enabled must be true or false.")
@@ -937,6 +977,11 @@ def ingest_opportunity_source(source_id):
     idempotency_key = request.headers.get("Idempotency-Key", "").strip()
     if not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key):
         return jsonify({"error": "A valid Idempotency-Key header is required."}), 400
+    result, status = _execute_registered_feed_ingestion(source_id, idempotency_key)
+    return jsonify(result), status
+
+
+def _execute_registered_feed_ingestion(source_id, idempotency_key, *, scheduled=False):
     run_id = None
     source = None
     request_hash = None
@@ -946,11 +991,11 @@ def ingest_opportunity_source(source_id):
                 cur.execute("SELECT id, name, source_type, source_url, enabled, ingestion_config FROM opportunity_registered_sources WHERE id = %s FOR UPDATE", (source_id,))
                 source = cur.fetchone()
                 if not source:
-                    return jsonify({"error": "Source not found."}), 404
+                    return {"error": "Source not found."}, 404
                 if source["source_type"] == "manual":
-                    return jsonify({"error": "Manual sources are not fetched. Paste their public content in the intake form."}), 409
+                    return {"error": "Manual sources are not fetched. Paste their public content in the intake form."}, 409
                 if not source["enabled"]:
-                    return jsonify({"error": "Enable this source before ingesting it."}), 409
+                    return {"error": "Enable this source before ingesting it."}, 409
                 request_hash = hashlib.sha256(
                     f"opportunity-source:{source_id}:{source['source_type']}:{source['source_url']}".encode("utf-8")
                 ).hexdigest()
@@ -961,16 +1006,16 @@ def ingest_opportunity_source(source_id):
                 previous = cur.fetchone()
                 if previous:
                     if previous["request_hash"].strip() != request_hash:
-                        return jsonify({"error": "This idempotency key was already used for another request."}), 409
+                        return {"error": "This idempotency key was already used for another request."}, 409
                     replayed = _ingestion_run_response(cur, previous["id"])
-                    return jsonify({"run": replayed, "replayed": True})
+                    return {"run": replayed, "replayed": True}, 200
                 cur.execute(
                     """SELECT (last_attempted_at > CURRENT_TIMESTAMP - INTERVAL '60 seconds') AS limited
                        FROM opportunity_registered_sources WHERE id = %s""",
                     (source_id,),
                 )
                 if cur.fetchone()["limited"]:
-                    return jsonify({"error": "This source was fetched recently. Wait one minute before trying again."}), 429
+                    return {"error": "This source was fetched recently. Wait one minute before trying again."}, 429
                 cur.execute(
                     """UPDATE opportunity_ingestion_runs SET status = 'failed',
                            error_code = 'stale_run_recovered', finished_at = CURRENT_TIMESTAMP
@@ -998,14 +1043,14 @@ def ingest_opportunity_source(source_id):
             raise FeedSourceError("invalid_entry_limit")
         entries, discovered_count = parse_feed(fetched.body, source["source_type"], max_entries)
         run = _persist_opportunity_feed_run(source, run_id, entries, discovered_count, fetched.final_url)
-        return jsonify({"run": run, "replayed": False}), 201
+        return {"run": run, "replayed": False}, 201
     except FeedSourceError as exc:
         code = exc.code
         _finish_opportunity_source_run(source_id, run_id, "failed", code)
-        return jsonify({"error": SOURCE_ERROR_MESSAGES.get(code, "The registered feed could not be processed."), "error_code": code}), 502
+        return {"error": SOURCE_ERROR_MESSAGES.get(code, "The registered feed could not be processed."), "error_code": code}, 502
     except Exception:
         _finish_opportunity_source_run(source_id, run_id, "failed", "processing_failed")
-        return jsonify({"error": "The registered feed could not be processed. Its run was saved for review or retry.", "error_code": "processing_failed"}), 503
+        return {"error": "The registered feed could not be processed. Its run was saved for review or retry.", "error_code": "processing_failed"}, 503
 
 
 def _finish_opportunity_source_run(source_id, run_id, status, error_code):
@@ -1919,6 +1964,62 @@ def application_documents(application_id):
         return jsonify({"error": "Application documents are temporarily unavailable."}), 503
 
 
+@app.route('/api/applications/<int:application_id>/documents/<int:document_id>/export.docx', methods=['GET'])
+def export_application_document_docx(application_id, document_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT document_type, version, content FROM application_documents
+                       WHERE id = %s AND application_id = %s""",
+                    (document_id, application_id),
+                )
+                document = cur.fetchone()
+        if not document:
+            return jsonify({"error": "Saved document version not found."}), 404
+        filename = f"liveyours-{document['document_type']}-application-{application_id}-v{document['version']}.docx"
+        return send_file(
+            BytesIO(build_docx_bytes(document["content"])),
+            mimetype=DOCX_MIME_TYPE,
+            as_attachment=True,
+            download_name=filename,
+            max_age=0,
+        )
+    except ValueError:
+        return jsonify({"error": "This saved document cannot be exported."}), 422
+    except Exception as exc:
+        app.logger.warning("Application document export failed (category=%s).", type(exc).__name__)
+        return jsonify({"error": "The saved document could not be exported."}), 503
+
+
+@app.route('/api/applications/<int:application_id>/documents/<int:document_id>/export.pdf', methods=['GET'])
+def export_application_document_pdf(application_id, document_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT document_type, version, content FROM application_documents
+                       WHERE id = %s AND application_id = %s""",
+                    (document_id, application_id),
+                )
+                document = cur.fetchone()
+        if not document:
+            return jsonify({"error": "Saved document version not found."}), 404
+        filename = f"liveyours-{document['document_type']}-application-{application_id}-v{document['version']}.pdf"
+        return send_file(
+            BytesIO(build_pdf_bytes(document["content"])),
+            mimetype=PDF_MIME_TYPE,
+            as_attachment=True,
+            download_name=filename,
+            max_age=0,
+        )
+    except ValueError:
+        return jsonify({"error": "PDF export currently supports Windows-1252 text; use DOCX for other scripts."}), 422
+    except Exception as exc:
+        app.logger.warning("Application document PDF export failed (category=%s).", type(exc).__name__)
+        return jsonify({"error": "The saved document could not be exported."}), 503
+
+
 @app.route('/api/applications/<int:application_id>/documents/<int:document_id>/approve', methods=['POST'])
 def approve_application_document(application_id, document_id):
     try:
@@ -1983,6 +2084,337 @@ def restore_application_document(application_id, document_id):
         return jsonify({"document": restored}), 201
     except Exception:
         return jsonify({"error": "The document version could not be restored."}), 503
+
+
+def _notification_date():
+    try:
+        zone = ZoneInfo(LIVEYOURS_TIMEZONE)
+    except ZoneInfoNotFoundError:
+        app.logger.warning("Invalid LIVEYOURS_TIMEZONE; using UTC for deadline reminders.")
+        zone = ZoneInfo("UTC")
+    return datetime.now(zone).date()
+
+
+def _telegram_notifications_ready():
+    return TELEGRAM_NOTIFICATIONS_ENABLED and telegram_configuration_is_valid(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
+
+
+def _execute_telegram_notification(notification_id):
+    if not isinstance(notification_id, int) or isinstance(notification_id, bool) or notification_id <= 0:
+        raise RuntimeError("invalid_notification_job")
+    configuration_error = False
+    text = ""
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT delivery.status, notification.title, notification.body
+                     FROM notification_deliveries AS delivery
+                     JOIN in_app_notifications AS notification ON notification.id = delivery.notification_id
+                    WHERE delivery.notification_id = %s FOR UPDATE OF delivery""",
+                (notification_id,),
+            )
+            delivery = cur.fetchone()
+            if not delivery:
+                raise RuntimeError("notification_delivery_missing")
+            if delivery["status"] == "sent":
+                return {"notification_id": notification_id, "delivery_status": "sent", "already_sent": True}
+            if not _telegram_notifications_ready():
+                cur.execute(
+                    """UPDATE notification_deliveries SET status = 'failed',
+                               last_error_code = 'telegram_not_configured', updated_at = CURRENT_TIMESTAMP
+                         WHERE notification_id = %s""",
+                    (notification_id,),
+                )
+                configuration_error = True
+            else:
+                cur.execute(
+                    """UPDATE notification_deliveries SET attempt_count = attempt_count + 1,
+                               last_error_code = NULL, updated_at = CURRENT_TIMESTAMP
+                         WHERE notification_id = %s""",
+                    (notification_id,),
+                )
+                text = f"{delivery['title']}\n{delivery['body']}"[:4096]
+
+    if configuration_error:
+        raise TelegramDeliveryError("telegram_not_configured", retryable=False)
+
+    try:
+        result = send_telegram_message(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, text)
+    except TelegramDeliveryError as exc:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE notification_deliveries SET status = CASE WHEN %s THEN 'queued' ELSE 'failed' END,
+                               last_error_code = %s, updated_at = CURRENT_TIMESTAMP
+                         WHERE notification_id = %s""",
+                    (exc.retryable, exc.category[:80], notification_id),
+                )
+        raise
+
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """UPDATE notification_deliveries SET status = 'sent', telegram_message_id = %s,
+                           last_error_code = NULL, sent_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+                     WHERE notification_id = %s AND status = 'queued'""",
+                (result["message_id"], notification_id),
+            )
+            if cur.rowcount != 1:
+                raise RuntimeError("notification_delivery_state_changed")
+    return {"notification_id": notification_id, "delivery_status": "sent"}
+
+
+def _finish_background_job(
+    job, *, result=None, error_code="job_execution_failed", failed=False,
+    permanent=False, retry_after_seconds=None,
+):
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            if failed:
+                delay = retry_delay_seconds(job["attempts"])
+                if job["job_type"] == "source_ingestion":
+                    delay = max(delay, SOURCE_FETCH_COOLDOWN_SECONDS)
+                if isinstance(retry_after_seconds, int) and retry_after_seconds > 0:
+                    delay = max(delay, min(retry_after_seconds, 3600))
+                cur.execute(
+                    """UPDATE background_jobs
+                          SET status = CASE WHEN attempts >= max_attempts OR %s THEN 'dead' ELSE 'retry' END,
+                              available_at = CURRENT_TIMESTAMP + (%s * INTERVAL '1 second'),
+                              lease_owner = NULL, lease_expires_at = NULL,
+                              finished_at = CASE WHEN attempts >= max_attempts OR %s THEN CURRENT_TIMESTAMP ELSE NULL END,
+                              last_error_code = %s, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s AND status = 'running' AND lease_owner = %s""",
+                    (permanent, delay, permanent, error_code[:80], job["id"], job["lease_owner"]),
+                )
+            else:
+                cur.execute(
+                    """UPDATE background_jobs
+                          SET status = 'succeeded', lease_owner = NULL, lease_expires_at = NULL,
+                              finished_at = CURRENT_TIMESTAMP, last_error_code = NULL,
+                              result = %s::jsonb, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s AND status = 'running' AND lease_owner = %s""",
+                    (json.dumps(result or {}),
+                     job["id"], job["lease_owner"]),
+                )
+            if cur.rowcount != 1:
+                raise RuntimeError("job_lease_lost")
+
+
+def run_scheduler_tick():
+    worker_id = str(uuid.uuid4())
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            enqueued_id, was_created = enqueue_deadline_scan(cur)
+            enqueued_sources = enqueue_due_source_ingestions(cur)
+            job = claim_next_job(cur, worker_id)
+    if not job:
+        return {"enqueued": was_created, "enqueued_sources": enqueued_sources, "job_id": enqueued_id, "processed": False}
+    job["lease_owner"] = worker_id
+    try:
+        if job["job_type"] == "deadline_scan":
+            with get_db() as conn:
+                with conn.cursor() as cur:
+                    created = create_due_notifications(
+                        cur, _notification_date(), telegram_enabled=_telegram_notifications_ready()
+                    )
+            result = {"created_notifications": created}
+        elif job["job_type"] == "source_ingestion":
+            source_id = (job.get("payload") or {}).get("source_id")
+            if isinstance(source_id, bool) or not isinstance(source_id, int) or source_id <= 0:
+                raise RuntimeError("invalid_source_job")
+            idempotency_key = f"scheduled-job-{job['id']}-attempt-{job['attempts']}"
+            outcome, status = _execute_registered_feed_ingestion(source_id, idempotency_key, scheduled=True)
+            if status == 409 and outcome.get("error") == "Enable this source before ingesting it.":
+                result = {"source_id": source_id, "skipped": "source_disabled"}
+            elif status not in (200, 201):
+                raise RuntimeError("source_ingestion_failed")
+            else:
+                run = outcome.get("run") or {}
+                result = {
+                    "source_id": source_id,
+                    "source_run_id": run.get("id"),
+                    "created_count": run.get("created_count", 0),
+                    "duplicate_count": run.get("duplicate_count", 0),
+                }
+        elif job["job_type"] == "telegram_notification":
+            notification_id = (job.get("payload") or {}).get("notification_id")
+            result = _execute_telegram_notification(notification_id)
+        else:
+            raise RuntimeError("unsupported_job_type")
+        _finish_background_job(job, result=result)
+        response = {"enqueued": was_created, "enqueued_sources": enqueued_sources, "job_id": job["id"], "processed": True}
+        response.update(result)
+        return response
+    except Exception as exc:
+        app.logger.warning("Background job failed (category=%s).", type(exc).__name__)
+        error_code = getattr(exc, "category", None) or (
+            "source_ingestion_failed" if job["job_type"] == "source_ingestion" else "job_execution_failed"
+        )
+        permanent = isinstance(exc, TelegramDeliveryError) and not exc.retryable
+        try:
+            _finish_background_job(
+                job,
+                error_code=error_code,
+                failed=True,
+                permanent=permanent,
+                retry_after_seconds=getattr(exc, "retry_after_seconds", None),
+            )
+        except Exception:
+            app.logger.warning("Background job failure state could not be recorded.")
+        return {
+            "enqueued": was_created,
+            "enqueued_sources": enqueued_sources,
+            "job_id": job["id"],
+            "processed": True,
+            "retry_scheduled": not permanent,
+            "dead_lettered": permanent,
+        }
+
+
+@app.route('/api/internal/scheduler/tick', methods=['POST'])
+def scheduler_tick():
+    try:
+        return jsonify(run_scheduler_tick())
+    except Exception:
+        return jsonify({"error": "The scheduler could not reach the job store."}), 503
+
+
+@app.route('/api/background-jobs', methods=['GET'])
+def list_background_jobs():
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT id, job_type, status, attempts, max_attempts, available_at,
+                              last_error_code, created_at, started_at, finished_at, result
+                         FROM background_jobs ORDER BY created_at DESC, id DESC LIMIT 30"""
+                )
+                rows = [dict(row) for row in cur.fetchall()]
+        return jsonify({"jobs": rows})
+    except Exception:
+        return jsonify({"error": "Background job history is temporarily unavailable."}), 503
+
+
+@app.route('/api/background-jobs/<int:job_id>/retry', methods=['POST'])
+def retry_background_job(job_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE background_jobs
+                          SET status = 'queued', attempts = 0, available_at = CURRENT_TIMESTAMP,
+                              lease_owner = NULL, lease_expires_at = NULL, last_error_code = NULL,
+                              finished_at = NULL, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = %s AND status = 'dead'
+                        RETURNING id, job_type, status, attempts, max_attempts, available_at,
+                                  last_error_code, created_at, started_at, finished_at, result, payload""",
+                    (job_id,),
+                )
+                job = cur.fetchone()
+                if not job:
+                    return jsonify({"error": "Only dead jobs can be manually retried."}), 409
+                if job["job_type"] == "telegram_notification":
+                    notification_id = (job.get("payload") or {}).get("notification_id")
+                    cur.execute(
+                        """UPDATE notification_deliveries SET status = 'queued', last_error_code = NULL,
+                                   updated_at = CURRENT_TIMESTAMP
+                             WHERE notification_id = %s AND status = 'failed'""",
+                        (notification_id,),
+                    )
+        public_job = dict(job)
+        public_job.pop("payload", None)
+        return jsonify({"job": public_job})
+    except Exception:
+        return jsonify({"error": "The job could not be retried."}), 503
+
+
+@app.route('/api/notifications', methods=['GET'])
+def list_notifications():
+    unread_only = request.args.get("unread_only", "false").lower() in {"1", "true", "yes"}
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT notification.id, notification.notification_type, notification.title,
+                              notification.body, notification.target_path, notification.created_at,
+                              notification.read_at, delivery.status AS telegram_delivery_status
+                         FROM in_app_notifications AS notification
+                         LEFT JOIN notification_deliveries AS delivery
+                           ON delivery.notification_id = notification.id
+                        WHERE (%s = FALSE OR read_at IS NULL)
+                        ORDER BY notification.created_at DESC, notification.id DESC LIMIT 100""",
+                    (unread_only,),
+                )
+                rows = [dict(row) for row in cur.fetchall()]
+                cur.execute("SELECT COUNT(*) AS count FROM in_app_notifications WHERE read_at IS NULL")
+                unread_count = cur.fetchone()["count"]
+        return jsonify({"notifications": rows, "unread_count": unread_count})
+    except Exception:
+        return jsonify({"error": "Notifications are temporarily unavailable."}), 503
+
+
+@app.route('/api/notifications/telegram/status', methods=['GET'])
+def telegram_notification_status():
+    configured = telegram_configuration_is_valid(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
+    return jsonify({
+        "enabled": TELEGRAM_NOTIFICATIONS_ENABLED,
+        "configured": configured,
+        "ready": TELEGRAM_NOTIFICATIONS_ENABLED and configured,
+    })
+
+
+@app.route('/api/notifications/telegram/test', methods=['POST'])
+def send_telegram_test_notification():
+    if not _telegram_notifications_ready():
+        return jsonify({"error": "Telegram is disabled or its server-side configuration is incomplete."}), 409
+    try:
+        send_telegram_message(
+            TELEGRAM_BOT_TOKEN,
+            TELEGRAM_CHAT_ID,
+            "LiveYours test notification: Telegram delivery is configured.",
+        )
+        return jsonify({"success": True})
+    except TelegramDeliveryError as exc:
+        return jsonify({"error": "Telegram test delivery failed.", "error_code": exc.category}), 502
+
+
+@app.route('/api/notifications/<int:notification_id>/read', methods=['POST'])
+def mark_notification_read(notification_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE in_app_notifications SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP)
+                         WHERE id = %s
+                         RETURNING id, notification_type, title, body, target_path, created_at, read_at""",
+                    (notification_id,),
+                )
+                notification = cur.fetchone()
+                if not notification:
+                    return jsonify({"error": "Notification not found."}), 404
+                cur.execute(
+                    "SELECT status FROM notification_deliveries WHERE notification_id = %s",
+                    (notification_id,),
+                )
+                delivery = cur.fetchone()
+                notification["telegram_delivery_status"] = delivery["status"] if delivery else None
+        return jsonify({"notification": dict(notification)})
+    except Exception:
+        return jsonify({"error": "The notification could not be updated."}), 503
+
+
+@app.route('/api/notifications/read-all', methods=['POST'])
+def mark_all_notifications_read():
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE in_app_notifications SET read_at = CURRENT_TIMESTAMP WHERE read_at IS NULL"
+                )
+                updated = cur.rowcount
+        return jsonify({"updated": updated})
+    except Exception:
+        return jsonify({"error": "Notifications could not be updated."}), 503
 
 
 @app.route('/api/opportunities', methods=['GET'])

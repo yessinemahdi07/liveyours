@@ -15,6 +15,25 @@ def dns_record(ip):
 
 
 class OpportunitySourceValidationTests(unittest.TestCase):
+    def test_source_refresh_interval_defaults_and_enforces_bounded_hours(self):
+        base = {
+            "name": "Research Feed", "source_type": "rss",
+            "source_url": "https://feeds.example.org/rss", "source_category": "research",
+        }
+
+        self.assertEqual(live._validate_source_payload(base)["ingestion_config"]["refresh_interval_minutes"], 360)
+        self.assertEqual(
+            live._validate_source_payload({**base, "refresh_interval_minutes": 60})["ingestion_config"]["refresh_interval_minutes"],
+            60,
+        )
+        self.assertEqual(
+            live._validate_source_payload({**base, "refresh_interval_minutes": 10080})["ingestion_config"]["refresh_interval_minutes"],
+            10080,
+        )
+        for invalid in (0, 59, 10081, True, "360"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                live._validate_source_payload({**base, "refresh_interval_minutes": invalid})
+
     def test_feed_url_requires_https_hostname_without_credentials_or_custom_port(self):
         for url in (
             "http://feeds.example.org/jobs.xml",
@@ -348,6 +367,24 @@ class OpportunitySourceApiTests(unittest.TestCase):
                 headers={"Origin": "http://localhost", "Idempotency-Key": "feed-run-key-002"},
             )
         self.assertEqual(response.status_code, 429)
+        fetch.assert_not_called()
+
+    def test_scheduled_source_ingestion_obeys_the_same_cooldown_as_manual_ingestion(self):
+        cursor = _FakeCursor({
+            "select id, name, source_type, source_url, enabled, ingestion_config from opportunity_registered_sources": {
+                "id": 3, "name": "Research Feed", "source_type": "rss",
+                "source_url": "https://feeds.example.org/rss", "enabled": True,
+                "ingestion_config": {"max_entries": 25},
+            },
+            "select id, request_hash from opportunity_ingestion_runs": None,
+            "select (last_attempted_at > current_timestamp - interval '60 seconds') as limited": {"limited": True},
+        })
+        with patch.object(live, "get_db", return_value=_FakeConnection(cursor)), \
+             patch.object(live, "fetch_public_feed") as fetch:
+            result, status = live._execute_registered_feed_ingestion(3, "scheduled-feed-key-001", scheduled=True)
+
+        self.assertEqual(status, 429)
+        self.assertIn("recently", result["error"])
         fetch.assert_not_called()
 
     def test_unchanged_feed_entry_is_not_created_twice(self):
