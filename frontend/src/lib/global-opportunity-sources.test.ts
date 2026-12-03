@@ -45,6 +45,17 @@ test("expanded worldwide directory includes verified early-career, scholarship, 
 
   assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "erasmus-mundus"));
   assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "australia-awards-tunisia"));
+  for (const id of [
+    "mbzuai-msc-computer-science-2027", "squ-postgraduate-2027-28", "squ-cs-postgraduate-2027-28",
+    "squ-postgraduate-scholarships", "gcet-msc-cybersecurity", "oman-ministry-universities-guide",
+  ]) assert.ok(ids.has(id), `missing Oman or MBZUAI source ${id}`);
+  const mbzuai = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "mbzuai-msc-computer-science-2027");
+  const squ = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "squ-postgraduate-2027-28");
+  assert.ok(mbzuai && squ);
+  assert.equal(mbzuai.deadline, "2026-12-15");
+  assert.equal(squ.deadline, "2027-01-14");
+  assert.equal(getOpportunitySourceCycle(mbzuai, new Date("2026-12-03T00:00:00Z")).status, "open");
+  assert.equal(getOpportunitySourceCycle(squ, new Date("2026-12-03T00:00:00Z")).status, "open");
   assert.ok(GLOBAL_OPPORTUNITY_SOURCES.every((source) => source.url.startsWith("https://")));
 });
 
