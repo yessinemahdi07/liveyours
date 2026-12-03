@@ -112,6 +112,14 @@ class MigrationPlanningTests(unittest.TestCase):
         self.assertFalse(connection.committed)
         self.assertTrue(connection.closed)
 
+    def test_migration_runner_requires_explicit_migration_database_url(self):
+        with patch.object(migrations, "MIGRATION_DATABASE_URL", None), patch.object(
+            migrations.psycopg2, "connect"
+        ) as connect:
+            with self.assertRaisesRegex(RuntimeError, "MIGRATION_DATABASE_URL is required"):
+                migrations.run_migrations()
+        connect.assert_not_called()
+
 
 class CanonicalMigrationChecksumTests(unittest.TestCase):
     def test_lf_and_crlf_contents_have_the_same_checksum(self):
@@ -280,6 +288,37 @@ class CanonicalMigrationChecksumTests(unittest.TestCase):
             self.assertEqual(applied_now, pending_names)
             self.assertEqual(inserted, expected_rows)
             self.assertEqual(executed_sql, [pending_bytes[name].decode("utf-8") for name in pending_names])
+
+
+class OpportunitySourceMigrationTests(unittest.TestCase):
+    def test_source_registry_migration_is_additive_and_protected(self):
+        migration = Path(__file__).resolve().parents[1] / "migrations" / "0008_opportunity_source_registry.sql"
+        sql = migration.read_text(encoding="utf-8").lower()
+        for expected in (
+            "create table if not exists opportunity_registered_sources",
+            "create table if not exists opportunity_registered_source_categories",
+            "create table if not exists opportunity_ingestion_runs",
+            "create table if not exists opportunity_feed_entries",
+            "unique (source_id, idempotency_key)",
+            "unique (source_id, source_entry_key)",
+            "enable row level security",
+            "revoke all on table",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, sql)
+        for forbidden in ("drop table", "truncate ", "delete from", "update opportunity_"):
+            self.assertNotIn(forbidden, sql)
+
+    def test_migration_plan_keeps_m7_and_application_schemas_pending_after_m6(self):
+        files = sorted((Path(__file__).resolve().parents[1] / "migrations").glob("*.sql"))
+        applied = [
+            (path.name, canonical_migration_checksum(path.read_bytes()))
+            for path in files[:7]
+        ]
+        pending = build_migration_plan(files, applied, history_exists=True)
+        self.assertEqual([path.name for path in pending], [
+            "0008_opportunity_source_registry.sql", "0009_applications.sql"
+        ])
 
 
 if __name__ == "__main__":

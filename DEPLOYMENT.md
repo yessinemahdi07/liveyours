@@ -11,7 +11,7 @@ The current deployment has no persistent worker or scheduler; opportunity proces
 
 ## Render service
 
-The checked-in `render.yaml` builds the frontend, installs Tesseract, applies ordered database migrations at startup, and binds Gunicorn to Render's assigned `$PORT`.
+The checked-in `render.yaml` builds the frontend, installs Tesseract, validates hosted configuration, and starts Gunicorn on Render's assigned `$PORT`. Ordinary web startup does not run schema migrations.
 
 Set these environment values in the Render service:
 
@@ -67,7 +67,15 @@ AI requests have bounded provider retries and timeouts, and move to the next eli
 
 ## Database preflight and backup/recovery
 
-The container startup runs the ordered migration runner before Gunicorn. Do not deploy a new image until the database preflight below passes and a restorable backup has been rehearsed. The runner takes a PostgreSQL advisory transaction lock, validates that migration history is a contiguous prefix of local migrations, checks checksums for every applied migration, and applies all pending files in one transaction with bounded lock/statement timeouts. Any mismatch or an existing LiveYours table without usable history blocks startup. A failed transaction is rolled back. Do not manually replay SQL files or edit a migration whose checksum has been recorded.
+### M7 opportunity source registry
+
+Migration `0008_opportunity_source_registry.sql` adds registered source metadata, source-category links, idempotent ingestion-run history, and feed-entry-to-review-candidate provenance. The source registry routes return a temporary unavailable response until this migration has been applied. Do not deploy this revision against the live database until migration 0008 has passed the documented checksum preflight, backup restore rehearsal, and disposable-database migration rehearsal. This implementation has not been deployed or applied to any database.
+
+Migration `0009_applications.sql` adds the application tracker and interaction history. It has not been applied. Rehearse migrations 0008 and 0009 together against a disposable restored database; do not expose the Applications page against a database that has not passed that migration set.
+
+The first M7 slice supports only user-triggered public RSS/Atom checks and manual references. It does not schedule source polling or deadline reminders. A feed run is a bounded foreground HTTP request; configure no external scheduler until a durable worker contract and recovery behavior are implemented and verified.
+
+Ordinary startup never runs migrations. To migrate intentionally, first finish all preflight, backup and restore-rehearsal gates below, then run `python -m migrations` from a protected environment where `MIGRATION_DATABASE_URL` is set to a migration-capable connection. Keep that secret out of the web service's runtime environment; `DATABASE_URL` is reserved for the application runtime. The runner takes a PostgreSQL advisory transaction lock, validates that migration history is a contiguous prefix of local migrations, checks checksums for every applied migration, and applies all pending files in one transaction with bounded lock/statement timeouts. Any mismatch or an existing LiveYours table without usable history blocks the command. A failed transaction is rolled back. Do not manually replay SQL files or edit a migration whose checksum has been recorded.
 
 Before a migration, install the Supabase CLI, Docker Desktop, and PostgreSQL client tools. Obtain a connection string from Supabase Dashboard **Connect** and place it in a protected local environment variable, never in source control, shell history, chat, or logs. In PowerShell, with `$env:SUPABASE_DB_URL` already set privately, create logical dumps:
 
@@ -89,13 +97,13 @@ Then verify the restored migration tracker, essential tables, constraints, and a
 Migration release checklist:
 
 1. In Supabase, confirm the target project, database health, available storage, and a recent backup. Do not infer migration state from local files.
-2. Run the read-only preflight and require versions 0001–0007 to be contiguous with matching checksums; if the database cannot be inspected or any state is unknown, stop.
+2. Run the read-only preflight. Applied migrations must form a contiguous prefix of the local migration files and every recorded checksum must match the canonical checksum. Record the pending versions; do not require pending migrations to already appear in history. Verify RLS, policies, effective grants, and default privileges. Stop on unknown or unexpected state.
 3. Restore the backup into a separate disposable database and rehearse the pending migration set there. Validate expected tables/indexes and application smoke checks after restore.
 4. Record the current Render image/revision and keep the previous deploy available for application rollback. An application rollback does not reverse committed schema changes.
-5. If startup migration fails, keep the prior service revision, inspect sanitized logs and migration history, and do not retry after changing an applied migration. The runner transaction should have rolled back the batch; verify before taking any recovery action. Restore only to a separate recovery target first. If a migration was committed but the app is unhealthy, use a reviewed forward fix or a verified database restore plan; do not assume rolling back the Render image restores the schema.
+5. If an explicit migration run fails, preserve the prior service revision, inspect sanitized errors and migration history, and do not retry after changing an applied migration. The runner transaction should have rolled back the batch; verify before taking any recovery action. Restore only to a separate recovery target first. If a migration was committed but the app is unhealthy, use a reviewed forward fix or a verified database restore plan; do not assume rolling back the Render image restores the schema.
 6. Manually verify the Render secret names and values in its dashboard, the selected Supabase connection mode, backup completion, and restore evidence before authorizing production deployment.
 
-For this checkout, the Supabase host currently fails resolution from the audit environment and no database migration history has been read. Therefore migrations 0005–0007 remain unverified and deployment must be blocked until the database is reachable through the appropriate connection method and the preflight/rehearsal passes. Supabase's direct database endpoint may require IPv6; use the project's Dashboard **Connect** flow to obtain a Session Pooler URL when the deployment network is IPv4-only. Do not hand-compose the username or hostname.
+If a Supabase database hostname cannot resolve from the environment performing a preflight or backup, stop before connecting. Use the project Dashboard **Connect** flow to select an appropriate direct or Session Pooler connection for that network; do not hand-compose a pooler username or hostname. Re-run the identity check before any database operation.
 
 `render.yaml` declares environment names and non-secret model defaults for Cloudflare, Groq, NVIDIA NIM, Google AI Studio, and OpenRouter. Secret values must be added in the Render dashboard. Render Blueprint `sync:false` entries prompt for secrets when a Blueprint is first created; changing the file does not automatically add them to an already-created service. Confirm every required name in the service environment before deploying.
 After deployment, check `https://<render-service>.onrender.com/healthz` returns `200`. The app shell serves a sign-in screen; verify unauthenticated `/api/*` requests return `401`, then sign in and test task, sleep, activity, and expense logging while the PC and OmniRoute are off. Use synthetic test entries and remove them through the app's normal recovery flow after verification.
@@ -112,4 +120,4 @@ The Render custom-domain flow must be completed before changing DNS. The exact s
 
 ## Local development
 
-Install Python requirements and the `frontend` npm lockfile dependencies, install Tesseract OCR, and set `DATABASE_URL` in `.env`. `python app.py` applies migrations before starting the loopback-only development server at `127.0.0.1:5000`. Run `npm --prefix frontend run build` before checking the Flask-served production bundle.
+Install Python requirements and the `frontend` npm lockfile dependencies, install Tesseract OCR, and set the runtime `DATABASE_URL` in `.env`. `python app.py` starts the loopback-only development server at `127.0.0.1:5000` without changing the schema. For an intentionally approved migration run, set `MIGRATION_DATABASE_URL` in the command environment to the separate migration-capable connection and run `python -m migrations`. Run `npm --prefix frontend run build` before checking the Flask-served production bundle.

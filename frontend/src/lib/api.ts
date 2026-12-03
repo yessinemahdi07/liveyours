@@ -5,6 +5,8 @@ import type {
   Task, Transaction, TransactionType, TripPlanResponse, OpportunityCategoriesResponse,
   OpportunityIngestionResponse, OpportunityExtractedData, CanonicalOpportunity,
   CandidateProfile, CandidateProfileResponse, OpportunityRequirement, ReadinessAssessment, RoadmapAction,
+  RegisteredOpportunitySource, OpportunitySourceRun,
+  ApplicationEvent, ApplicationRecord, ApplicationStatus,
 } from "./contracts";
 import { OPPORTUNITY_CATEGORIES } from "./opportunities";
 
@@ -149,6 +151,38 @@ export const api = {
     "/api/opportunity-categories",
     isOpportunityCategoriesResponse,
   ),
+  getOpportunitySources: () => requestObject<{ sources: RegisteredOpportunitySource[] }>(
+    "/api/opportunity-sources",
+    (value): value is { sources: RegisteredOpportunitySource[] } => isRecord(value)
+      && Array.isArray(value.sources) && value.sources.every(isRegisteredOpportunitySource),
+  ),
+  createOpportunitySource: (source: Omit<RegisteredOpportunitySource, "id" | "last_attempted_at" | "last_succeeded_at" | "last_status" | "last_error_code" | "created_at" | "updated_at" | "ingestion_config"> & { max_entries: number }) =>
+    requestObject<{ source: RegisteredOpportunitySource }>("/api/opportunity-sources", isRegisteredOpportunitySourceResponse, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(source),
+    }),
+  updateOpportunitySource: (source: RegisteredOpportunitySource) =>
+    requestObject<{ source: RegisteredOpportunitySource }>(`/api/opportunity-sources/${source.id}`, isRegisteredOpportunitySourceResponse, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: source.name, source_type: source.source_type, source_url: source.source_url,
+        source_category: source.source_category, geographic_scope: source.geographic_scope,
+        country: source.country, enabled: source.enabled, category_ids: source.category_ids,
+        max_entries: source.ingestion_config.max_entries,
+      }),
+    }),
+  ingestOpportunitySource: (id: number, idempotencyKey: string) =>
+    requestObject<{ run: OpportunitySourceRun; replayed: boolean }>(
+      `/api/opportunity-sources/${id}/ingest`,
+      (value): value is { run: OpportunitySourceRun; replayed: boolean } => isRecord(value)
+        && isOpportunitySourceRun(value.run) && typeof value.replayed === "boolean",
+      { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey }, body: "{}" },
+    ),
+  getOpportunitySourceRuns: (id: number) => requestObject<{ runs: OpportunitySourceRun[] }>(
+    `/api/opportunity-sources/${id}/runs`,
+    (value): value is { runs: OpportunitySourceRun[] } => isRecord(value)
+      && Array.isArray(value.runs) && value.runs.every(isOpportunitySourceRun),
+  ),
   createOpportunityIngestionBatch: (text: string, sourceUrl: string, idempotencyKey: string) =>
     requestObject<OpportunityIngestionResponse>("/api/ingestion-batches", isOpportunityIngestionResponse, {
       method: "POST",
@@ -178,6 +212,27 @@ export const api = {
     `/api/opportunities${category ? `?${new URLSearchParams({ category })}` : ""}`,
     (value): value is { opportunities: CanonicalOpportunity[] } => isRecord(value) && Array.isArray(value.opportunities) && value.opportunities.every(isCanonicalOpportunity),
   ),
+  getApplications: () => requestObject<{ applications: ApplicationRecord[] }>(
+    "/api/applications",
+    (value): value is { applications: ApplicationRecord[] } => isRecord(value)
+      && Array.isArray(value.applications) && value.applications.every(isApplicationRecord),
+  ),
+  createApplication: (payload: {
+    opportunity_id: number; status?: ApplicationStatus; application_deadline?: string | null;
+    application_url?: string | null; notes?: string; required_documents?: string[];
+  }) => requestObject<{ application: ApplicationRecord }>("/api/applications", isApplicationResponse, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  }),
+  updateApplication: (id: number, payload: Partial<Pick<ApplicationRecord,
+    "status" | "application_deadline" | "application_url" | "submitted_at" | "notes"
+    | "required_documents" | "contact_name" | "contact_email" | "next_action" | "next_action_at">>) =>
+    requestObject<{ application: ApplicationRecord }>(`/api/applications/${id}`, isApplicationResponse, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    }),
+  addApplicationEvent: (id: number, event: { event_type: ApplicationEvent["event_type"]; content: string; occurred_at?: string | null }) =>
+    requestObject<{ event: ApplicationEvent }>(`/api/applications/${id}/events`,
+      (value): value is { event: ApplicationEvent } => isRecord(value) && isApplicationEvent(value.event),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) }),
   getCandidateProfile: () => requestObject<CandidateProfileResponse>("/api/candidate/profile", isCandidateProfileResponse),
   saveCandidateProfile: (profile: CandidateProfile) => requestObject<CandidateProfileResponse>("/api/candidate/profile", isCandidateProfileResponse, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile }),
@@ -195,10 +250,59 @@ export const api = {
   updateReadinessRoadmapAction: (id: number, status: RoadmapAction["status"]) => requestObject(`/api/readiness/roadmap/${id}`, isRecord, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) }),
 };
 
+function isApplicationEvent(value: unknown): value is ApplicationEvent {
+  return isRecord(value) && isNumber(value.id)
+    && ["note", "contact", "interview", "outcome", "other"].includes(String(value.event_type))
+    && isText(value.content) && isNullableText(value.occurred_at) && isText(value.created_at);
+}
+
+function isApplicationRecord(value: unknown): value is ApplicationRecord {
+  return isRecord(value) && isNumber(value.id) && isNumber(value.opportunity_id)
+    && ["saved", "interested", "preparing", "submitted", "interviewing", "accepted", "rejected"].includes(String(value.status))
+    && isNullableText(value.application_deadline) && isNullableText(value.application_url)
+    && isNullableText(value.submitted_at) && isText(value.notes)
+    && Array.isArray(value.required_documents) && value.required_documents.every((item) => isRecord(item) && isText(item.name) && typeof item.complete === "boolean")
+    && isNullableText(value.contact_name) && isNullableText(value.contact_email)
+    && isNullableText(value.next_action) && isNullableText(value.next_action_at)
+    && isText(value.created_at) && isText(value.updated_at) && isText(value.opportunity_title)
+    && isNullableText(value.organization) && isNullableText(value.country)
+    && isNullableText(value.opportunity_application_url)
+    && Array.isArray(value.events) && value.events.every(isApplicationEvent);
+}
+
+function isApplicationResponse(value: unknown): value is { application: ApplicationRecord } {
+  return isRecord(value) && isApplicationRecord(value.application);
+}
+
 function isCandidateProfileResponse(value: unknown): value is CandidateProfileResponse {
   return isRecord(value) && isRecord(value.profile) && isRecord(value.completeness)
     && isNumber(value.completeness.percent) && (value.profile_version === null || isNumber(value.profile_version))
     && (value.created_at === null || isText(value.created_at));
+}
+
+function isRegisteredOpportunitySource(value: unknown): value is RegisteredOpportunitySource {
+  return isRecord(value) && isNumber(value.id) && isText(value.name)
+    && ["rss", "atom", "manual"].includes(String(value.source_type))
+    && isNullableText(value.source_url) && isText(value.source_category)
+    && isNullableText(value.geographic_scope) && isNullableText(value.country)
+    && typeof value.enabled === "boolean" && Array.isArray(value.category_ids)
+    && isRecord(value.ingestion_config) && isNumber(value.ingestion_config.max_entries)
+    && value.category_ids.every(isText) && ["never", "running", "succeeded", "partial_failure", "failed"].includes(String(value.last_status))
+    && isNullableText(value.last_error_code) && isText(value.created_at) && isText(value.updated_at)
+    && isNullableText(value.last_attempted_at) && isNullableText(value.last_succeeded_at);
+}
+
+function isRegisteredOpportunitySourceResponse(value: unknown): value is { source: RegisteredOpportunitySource } {
+  return isRecord(value) && isRegisteredOpportunitySource(value.source);
+}
+
+function isOpportunitySourceRun(value: unknown): value is OpportunitySourceRun {
+  return isRecord(value) && isNumber(value.id) && isNumber(value.source_id)
+    && ["queued", "running", "succeeded", "partial_failure", "failed"].includes(String(value.status))
+    && (value.batch_id === null || isNumber(value.batch_id))
+    && isNumber(value.discovered_count) && isNumber(value.created_count) && isNumber(value.duplicate_count)
+    && isNullableText(value.error_code) && isNullableText(value.started_at)
+    && isNullableText(value.finished_at) && isText(value.created_at);
 }
 
 function isReadinessAssessment(value: unknown): value is ReadinessAssessment {

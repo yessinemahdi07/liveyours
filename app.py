@@ -9,14 +9,14 @@ import secrets
 import uuid
 import threading
 import time
+from contextlib import contextmanager
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from datetime import datetime, timedelta
 from flask import Flask, request, jsonify, send_from_directory, Response, session
 from dotenv import load_dotenv
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 from werkzeug.utils import secure_filename
-from migrations import run_migrations
 from liveyours.documents import DocumentLimits, extract_document_text as _extract_document_text, select_document_excerpt, sample_document_text
 from liveyours.ai.providers import account_id_is_valid, has_provider_key, request_completion
 from liveyours.opportunities import (
@@ -25,6 +25,12 @@ from liveyours.opportunities import (
     ingestion_request_hash,
     segment_opportunities,
     validate_ingestion_payload,
+)
+from liveyours.opportunity_sources import (
+    FeedSourceError,
+    fetch_public_feed,
+    parse_feed,
+    validate_feed_url,
 )
 from liveyours.opportunity_processing import (
     EXTRACTION_SCHEMA_VERSION,
@@ -41,6 +47,7 @@ from liveyours.candidate_intelligence import (
     validate_profile,
     validate_requirements,
 )
+from liveyours.applications import validate_application_event, validate_application_payload
 from liveyours.login_throttle import LoginAttemptLimiter, settings_from_environment
 from liveyours.env_check import session_secret_is_adequate
 
@@ -334,10 +341,16 @@ def ai_unavailable_message():
         return "AI is unavailable. Check that OmniRoute and FreeLLMAPI are running and their configured providers are ready."
     return "AI is unavailable. Check that OmniRoute is running or configure the local FreeLLMAPI fallback."
 
+@contextmanager
 def get_db():
     if not DATABASE_URL:
         raise RuntimeError("DATABASE_URL is not configured")
-    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+    connection = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor, connect_timeout=10)
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 
@@ -682,6 +695,450 @@ def get_opportunity_categories():
         return jsonify({"categories": rows})
     except Exception:
         return jsonify({"error": "Opportunity categories are temporarily unavailable."}), 503
+
+
+SOURCE_CATEGORIES = {"university", "research", "employer", "job_board", "scholarship", "linkedin", "other"}
+SOURCE_TYPES = {"rss", "atom", "manual"}
+SOURCE_FIELDS = {"internships", "fellowships", "phd", "masters", "work", "cdi", "free_online_courses", "scholarships"}
+SOURCE_ERROR_MESSAGES = {
+    "invalid_url": "Enter a valid HTTPS feed URL without credentials or a custom port.",
+    "invalid_host": "This feed host is not valid for public retrieval.",
+    "ip_literal": "Feed URLs must use a hostname rather than an IP address.",
+    "private_address": "This feed resolves to a private or reserved network address.",
+    "dns_failed": "The feed host could not be resolved.",
+    "dns_timeout": "The feed host lookup timed out.",
+    "dns_busy": "Feed host lookups are temporarily busy. Retry shortly.",
+    "fetch_timeout": "The feed server timed out.",
+    "fetch_failed": "The feed server could not be reached.",
+    "http_error": "The feed server returned an unsuccessful response.",
+    "redirect_limit": "The feed redirected too many times or returned an invalid redirect.",
+    "unsupported_content_type": "The URL did not return an RSS or Atom XML feed.",
+    "feed_too_large": "The feed is larger than the 512 KB limit.",
+    "invalid_content_length": "The feed response had an invalid size declaration.",
+    "unsafe_xml": "The feed contains prohibited XML entity declarations.",
+    "malformed_xml": "The feed XML is malformed.",
+    "xml_too_complex": "The feed XML structure exceeds the safe processing limit.",
+    "wrong_feed_type": "The response does not match the registered RSS or Atom format.",
+    "invalid_entry_limit": "The feed entry limit is invalid.",
+}
+
+
+def _validate_source_payload(payload, *, partial=False):
+    if not isinstance(payload, dict):
+        raise ValueError("Send a JSON object with source details.")
+    result = {}
+    if not partial or "name" in payload:
+        name = payload.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 160:
+            raise ValueError("Source name must contain 1 to 160 characters.")
+        result["name"] = name.strip()
+    if not partial or "source_type" in payload:
+        source_type = payload.get("source_type")
+        if not isinstance(source_type, str) or source_type not in SOURCE_TYPES:
+            raise ValueError("Choose RSS, Atom, or manual source type.")
+        result["source_type"] = source_type
+    source_type = result.get("source_type", payload.get("source_type"))
+    if not partial or "source_url" in payload:
+        source_url = payload.get("source_url")
+        if source_type in {"rss", "atom"}:
+            if not isinstance(source_url, str):
+                raise ValueError("RSS and Atom sources need a feed URL.")
+            try:
+                source_url = str(validate_feed_url(source_url.strip(), resolve=False)["url"])
+            except FeedSourceError as exc:
+                raise ValueError(SOURCE_ERROR_MESSAGES.get(exc.code, "This feed URL is not allowed.")) from exc
+        elif source_url is not None and source_url != "":
+            if not isinstance(source_url, str) or len(source_url) > 2048:
+                raise ValueError("Manual source URL must be a valid HTTPS URL.")
+            try:
+                parsed = urlsplit(source_url.strip())
+                if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.port not in (None, 443):
+                    raise ValueError("Manual source URL must be a valid HTTPS URL without credentials.")
+            except ValueError as exc:
+                raise ValueError("Manual source URL must be a valid HTTPS URL without credentials.") from exc
+            source_url = source_url.strip()
+        else:
+            source_url = None
+        result["source_url"] = source_url
+    if not partial or "source_category" in payload:
+        category = payload.get("source_category", "other")
+        if not isinstance(category, str) or category not in SOURCE_CATEGORIES:
+            raise ValueError("Choose a valid source category.")
+        result["source_category"] = category
+    for key, max_length in (("geographic_scope", 160), ("country", 100)):
+        if not partial or key in payload:
+            value = payload.get(key)
+            if value is not None and (not isinstance(value, str) or len(value.strip()) > max_length):
+                raise ValueError(f"{key.replace('_', ' ').capitalize()} is too long.")
+            result[key] = value.strip() if isinstance(value, str) and value.strip() else None
+    if not partial or "category_ids" in payload:
+        categories = payload.get("category_ids", [])
+        if not isinstance(categories, list) or len(categories) > len(SOURCE_FIELDS) or any(not isinstance(value, str) or value not in SOURCE_FIELDS for value in categories):
+            raise ValueError("Choose valid opportunity categories.")
+        result["category_ids"] = list(dict.fromkeys(categories))
+    max_entries = payload.get("max_entries", 25)
+    if isinstance(max_entries, bool) or not isinstance(max_entries, int) or not 1 <= max_entries <= 25:
+        raise ValueError("Maximum entries per check must be between 1 and 25.")
+    result["ingestion_config"] = {"max_entries": max_entries}
+    if "enabled" in payload:
+        if not isinstance(payload["enabled"], bool):
+            raise ValueError("Enabled must be true or false.")
+        result["enabled"] = payload["enabled"]
+    elif not partial:
+        result["enabled"] = True
+    if source_type in {"rss", "atom"} and not result.get("source_url", payload.get("source_url")):
+        raise ValueError("RSS and Atom sources need a feed URL.")
+    return result
+
+
+def _registered_source_response(cursor, source_id):
+    cursor.execute(
+        """SELECT s.id, s.name, s.source_type, s.source_url, s.source_category,
+                  s.geographic_scope, s.country, s.enabled, s.last_attempted_at,
+                  s.last_succeeded_at, s.last_status, s.last_error_code, s.ingestion_config,
+                  s.created_at, s.updated_at,
+                  COALESCE(array_agg(c.category_id) FILTER (WHERE c.category_id IS NOT NULL), ARRAY[]::text[]) AS category_ids
+           FROM opportunity_registered_sources s
+           LEFT JOIN opportunity_registered_source_categories c ON c.source_id = s.id
+           WHERE s.id = %s
+           GROUP BY s.id""",
+        (source_id,),
+    )
+    row = cursor.fetchone()
+    return dict(row) if row else None
+
+
+@app.route('/api/opportunity-sources', methods=['GET'])
+def list_opportunity_sources():
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT s.id, s.name, s.source_type, s.source_url, s.source_category,
+                              s.geographic_scope, s.country, s.enabled, s.last_attempted_at,
+                              s.last_succeeded_at, s.last_status, s.last_error_code, s.ingestion_config,
+                              s.created_at, s.updated_at,
+                              COALESCE(array_agg(c.category_id) FILTER (WHERE c.category_id IS NOT NULL), ARRAY[]::text[]) AS category_ids
+                       FROM opportunity_registered_sources s
+                       LEFT JOIN opportunity_registered_source_categories c ON c.source_id = s.id
+                       GROUP BY s.id ORDER BY s.enabled DESC, s.name"""
+                )
+                rows = [dict(row) for row in cur.fetchall()]
+        return jsonify({"sources": rows})
+    except Exception:
+        return jsonify({"error": "Opportunity sources are temporarily unavailable."}), 503
+
+
+@app.route('/api/opportunity-sources', methods=['POST'])
+def create_opportunity_source():
+    try:
+        source = _validate_source_payload(request.get_json(silent=True))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """INSERT INTO opportunity_registered_sources
+                           (name, source_type, source_url, source_category, geographic_scope, country, enabled, ingestion_config)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb) RETURNING id""",
+                    (source["name"], source["source_type"], source["source_url"], source["source_category"],
+                     source["geographic_scope"], source["country"], source["enabled"], json.dumps(source["ingestion_config"])),
+                )
+                source_id = cur.fetchone()["id"]
+                for category_id in source["category_ids"]:
+                    cur.execute(
+                        "INSERT INTO opportunity_registered_source_categories (source_id, category_id) VALUES (%s, %s)",
+                        (source_id, category_id),
+                    )
+                created = _registered_source_response(cur, source_id)
+        return jsonify({"source": created}), 201
+    except Exception:
+        return jsonify({"error": "This source could not be saved."}), 503
+
+
+@app.route('/api/opportunity-sources/<int:source_id>', methods=['PUT'])
+def update_opportunity_source(source_id):
+    try:
+        source = _validate_source_payload(request.get_json(silent=True))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not source:
+        return jsonify({"error": "Provide source fields to update."}), 400
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id, source_type, source_url FROM opportunity_registered_sources WHERE id = %s FOR UPDATE", (source_id,))
+                existing = cur.fetchone()
+                if not existing:
+                    return jsonify({"error": "Source not found."}), 404
+                cur.execute(
+                    """UPDATE opportunity_registered_sources SET
+                           name = %s, source_type = %s, source_url = %s, ingestion_config = %s::jsonb,
+                           source_category = %s, geographic_scope = %s, country = %s,
+                           enabled = %s, updated_at = CURRENT_TIMESTAMP
+                       WHERE id = %s""",
+                    (source["name"], source["source_type"], source["source_url"], json.dumps(source["ingestion_config"]), source["source_category"],
+                     source["geographic_scope"], source["country"], source["enabled"], source_id),
+                )
+                cur.execute("DELETE FROM opportunity_registered_source_categories WHERE source_id = %s", (source_id,))
+                for category_id in source["category_ids"]:
+                    cur.execute("INSERT INTO opportunity_registered_source_categories (source_id, category_id) VALUES (%s, %s)", (source_id, category_id))
+                updated = _registered_source_response(cur, source_id)
+        return jsonify({"source": updated})
+    except Exception:
+        return jsonify({"error": "This source could not be updated."}), 503
+
+
+def _ingestion_run_response(cursor, run_id):
+    cursor.execute(
+        """SELECT id, source_id, status, batch_id, discovered_count, created_count,
+                  duplicate_count, error_code, started_at, finished_at, created_at
+           FROM opportunity_ingestion_runs WHERE id = %s""",
+        (run_id,),
+    )
+    row = cursor.fetchone()
+    return dict(row) if row else None
+
+
+@app.route('/api/opportunity-sources/<int:source_id>/runs', methods=['GET'])
+def list_opportunity_source_runs(source_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM opportunity_registered_sources WHERE id = %s", (source_id,))
+                if not cur.fetchone():
+                    return jsonify({"error": "Source not found."}), 404
+                cur.execute(
+                    """SELECT id, source_id, status, batch_id, discovered_count, created_count,
+                              duplicate_count, error_code, started_at, finished_at, created_at
+                       FROM opportunity_ingestion_runs WHERE source_id = %s
+                       ORDER BY created_at DESC LIMIT 20""",
+                    (source_id,),
+                )
+                rows = [dict(row) for row in cur.fetchall()]
+        return jsonify({"runs": rows})
+    except Exception:
+        return jsonify({"error": "Source history is temporarily unavailable."}), 503
+
+
+@app.route('/api/opportunity-sources/<int:source_id>/ingest', methods=['POST'])
+def ingest_opportunity_source(source_id):
+    idempotency_key = request.headers.get("Idempotency-Key", "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._:-]{8,128}", idempotency_key):
+        return jsonify({"error": "A valid Idempotency-Key header is required."}), 400
+    run_id = None
+    source = None
+    request_hash = None
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id, name, source_type, source_url, enabled, ingestion_config FROM opportunity_registered_sources WHERE id = %s FOR UPDATE", (source_id,))
+                source = cur.fetchone()
+                if not source:
+                    return jsonify({"error": "Source not found."}), 404
+                if source["source_type"] == "manual":
+                    return jsonify({"error": "Manual sources are not fetched. Paste their public content in the intake form."}), 409
+                if not source["enabled"]:
+                    return jsonify({"error": "Enable this source before ingesting it."}), 409
+                request_hash = hashlib.sha256(
+                    f"opportunity-source:{source_id}:{source['source_type']}:{source['source_url']}".encode("utf-8")
+                ).hexdigest()
+                cur.execute(
+                    "SELECT id, request_hash FROM opportunity_ingestion_runs WHERE source_id = %s AND idempotency_key = %s",
+                    (source_id, idempotency_key),
+                )
+                previous = cur.fetchone()
+                if previous:
+                    if previous["request_hash"].strip() != request_hash:
+                        return jsonify({"error": "This idempotency key was already used for another request."}), 409
+                    replayed = _ingestion_run_response(cur, previous["id"])
+                    return jsonify({"run": replayed, "replayed": True})
+                cur.execute(
+                    """SELECT (last_attempted_at > CURRENT_TIMESTAMP - INTERVAL '60 seconds') AS limited
+                       FROM opportunity_registered_sources WHERE id = %s""",
+                    (source_id,),
+                )
+                if cur.fetchone()["limited"]:
+                    return jsonify({"error": "This source was fetched recently. Wait one minute before trying again."}), 429
+                cur.execute(
+                    """UPDATE opportunity_ingestion_runs SET status = 'failed',
+                           error_code = 'stale_run_recovered', finished_at = CURRENT_TIMESTAMP
+                       WHERE source_id = %s AND status = 'running'
+                         AND started_at < CURRENT_TIMESTAMP - INTERVAL '2 minutes'""",
+                    (source_id,),
+                )
+                cur.execute(
+                    """INSERT INTO opportunity_ingestion_runs (source_id, idempotency_key, request_hash, status, started_at)
+                       VALUES (%s, %s, %s, 'running', CURRENT_TIMESTAMP) RETURNING id""",
+                    (source_id, idempotency_key, request_hash),
+                )
+                run_id = cur.fetchone()["id"]
+                cur.execute(
+                    """UPDATE opportunity_registered_sources
+                       SET last_attempted_at = CURRENT_TIMESTAMP, last_status = 'running',
+                           last_error_code = NULL, updated_at = CURRENT_TIMESTAMP
+                       WHERE id = %s""",
+                    (source_id,),
+                )
+        fetched = fetch_public_feed(source["source_url"])
+        config = source.get("ingestion_config") or {}
+        max_entries = config.get("max_entries", 25) if isinstance(config, dict) else 25
+        if isinstance(max_entries, bool) or not isinstance(max_entries, int) or not 1 <= max_entries <= 25:
+            raise FeedSourceError("invalid_entry_limit")
+        entries, discovered_count = parse_feed(fetched.body, source["source_type"], max_entries)
+        run = _persist_opportunity_feed_run(source, run_id, entries, discovered_count, fetched.final_url)
+        return jsonify({"run": run, "replayed": False}), 201
+    except FeedSourceError as exc:
+        code = exc.code
+        _finish_opportunity_source_run(source_id, run_id, "failed", code)
+        return jsonify({"error": SOURCE_ERROR_MESSAGES.get(code, "The registered feed could not be processed."), "error_code": code}), 502
+    except Exception:
+        _finish_opportunity_source_run(source_id, run_id, "failed", "processing_failed")
+        return jsonify({"error": "The registered feed could not be processed. Its run was saved for review or retry.", "error_code": "processing_failed"}), 503
+
+
+def _finish_opportunity_source_run(source_id, run_id, status, error_code):
+    if not run_id:
+        return
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE opportunity_ingestion_runs SET status = %s, error_code = %s,
+                           finished_at = CURRENT_TIMESTAMP WHERE id = %s""",
+                    (status, error_code, run_id),
+                )
+                cur.execute(
+                    """UPDATE opportunity_registered_sources SET last_status = %s, last_error_code = %s,
+                           updated_at = CURRENT_TIMESTAMP WHERE id = %s""",
+                    (status, error_code, source_id),
+                )
+    except Exception:
+        app.logger.warning("Opportunity source run state update failed.")
+
+
+def _persist_opportunity_feed_run(source, run_id, entries, discovered_count, feed_url):
+    source_id = source["id"]
+    candidate_entries = [entry for entry in entries if entry.title or entry.summary]
+    batch_id = None
+    created_count = 0
+    duplicate_count = 0
+    with get_db() as conn:
+        with conn.cursor() as cur:
+            if candidate_entries:
+                body = "\n\n".join(
+                    "\n".join(part for part in (
+                        entry.title,
+                        entry.summary,
+                        f"Published: {entry.published_at}" if entry.published_at else "",
+                        f"Application or announcement URL: {entry.url}" if entry.url else "",
+                    ) if part)
+                    for entry in candidate_entries
+                )
+                request_hash = hashlib.sha256(f"feed-run:{run_id}".encode("utf-8")).hexdigest()
+                cur.execute(
+                    """INSERT INTO opportunity_ingestion_batches
+                           (original_pasted_text, supplied_source_url, request_hash, idempotency_key,
+                            processing_status, total_detected_items, successful_items)
+                       VALUES (%s, %s, %s, %s, 'completed', %s, %s) RETURNING id""",
+                    (body, feed_url, request_hash, f"feed-source-run-{run_id}", discovered_count, discovered_count),
+                )
+                batch_id = cur.fetchone()["id"]
+            for entry in candidate_entries:
+                identity = entry.external_id or entry.url or entry.content_hash
+                entry_key = hashlib.sha256(identity.strip().encode("utf-8")).hexdigest()
+                excerpt_parts = [part for part in (
+                    entry.title, entry.summary,
+                    f"Published: {entry.published_at}" if entry.published_at else "",
+                    f"Source feed: {feed_url}",
+                    f"Announcement URL: {entry.url}" if entry.url else "",
+                ) if part]
+                excerpt = "\n".join(excerpt_parts)[:20_000]
+                cur.execute(
+                    """SELECT id, content_hash, ingestion_item_id FROM opportunity_feed_entries
+                       WHERE source_id = %s AND source_entry_key = %s FOR UPDATE""",
+                    (source_id, entry_key),
+                )
+                previous = cur.fetchone()
+                if previous and previous["content_hash"].strip() == entry.content_hash:
+                    cur.execute(
+                        "UPDATE opportunity_feed_entries SET last_seen_at = CURRENT_TIMESTAMP, run_id = %s WHERE id = %s",
+                        (run_id, previous["id"]),
+                    )
+                    duplicate_count += 1
+                    continue
+                existing_item_id = previous["ingestion_item_id"] if previous else None
+                if existing_item_id is None:
+                    cur.execute(
+                        """SELECT ingestion_item_id FROM (
+                               SELECT ingestion_item_id, 0 AS rank, id AS order_id
+                               FROM opportunity_feed_entries
+                               WHERE ingestion_item_id IS NOT NULL
+                                 AND (content_hash = %s OR (%s IS NOT NULL AND entry_url = %s))
+                               UNION ALL
+                               SELECT osr.ingestion_item_id, 0 AS rank, osr.id AS order_id
+                               FROM opportunity_sources osr
+                               JOIN opportunity_ingestion_items item ON item.id = osr.ingestion_item_id
+                               WHERE %s IS NOT NULL
+                                 AND (osr.source_url = %s OR %s = ANY(item.associated_urls))
+                           ) matches
+                           ORDER BY rank, order_id LIMIT 1""",
+                        (entry.content_hash, entry.url, entry.url, entry.url, entry.url, entry.url),
+                    )
+                    match = cur.fetchone()
+                    existing_item_id = match["ingestion_item_id"] if match else None
+                if existing_item_id is None:
+                    cur.execute(
+                        """INSERT INTO opportunity_ingestion_items
+                               (batch_id, candidate_title, candidate_description, original_excerpt,
+                                associated_urls, candidate_classification, processing_status)
+                           VALUES (%s, %s, %s, %s, %s, NULL, 'pending_review') RETURNING id""",
+                        (batch_id, entry.title or None, entry.summary, excerpt,
+                         [entry.url] if entry.url else [],),
+                    )
+                    existing_item_id = cur.fetchone()["id"]
+                    created_count += 1
+                else:
+                    duplicate_count += 1
+                reference_url = entry.url or feed_url
+                content_hash = hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
+                cur.execute(
+                    """INSERT INTO opportunity_sources
+                           (source_type, source_url, original_text, content_hash, ingestion_item_id)
+                       VALUES ('submitted_url', %s, %s, %s, %s)""",
+                    (reference_url, excerpt, content_hash, existing_item_id),
+                )
+                if previous:
+                    cur.execute(
+                        """UPDATE opportunity_feed_entries SET content_hash = %s, entry_title = %s,
+                               entry_url = %s, published_at = %s, ingestion_item_id = %s,
+                               run_id = %s, last_seen_at = CURRENT_TIMESTAMP WHERE id = %s""",
+                        (entry.content_hash, entry.title, entry.url, entry.published_at, existing_item_id, run_id, previous["id"]),
+                    )
+                else:
+                    cur.execute(
+                        """INSERT INTO opportunity_feed_entries
+                               (source_id, run_id, source_entry_key, content_hash, entry_title,
+                                entry_url, published_at, ingestion_item_id)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                        (source_id, run_id, entry_key, entry.content_hash, entry.title,
+                         entry.url, entry.published_at, existing_item_id),
+                    )
+            cur.execute(
+                """UPDATE opportunity_ingestion_runs SET status = 'succeeded', batch_id = %s,
+                       discovered_count = %s, created_count = %s, duplicate_count = %s,
+                       finished_at = CURRENT_TIMESTAMP WHERE id = %s""",
+                (batch_id, discovered_count, created_count, duplicate_count, run_id),
+            )
+            cur.execute(
+                """UPDATE opportunity_registered_sources SET last_succeeded_at = CURRENT_TIMESTAMP,
+                       last_status = 'succeeded', last_error_code = NULL, updated_at = CURRENT_TIMESTAMP
+                   WHERE id = %s""",
+                (source_id,),
+            )
+            result = _ingestion_run_response(cur, run_id)
+    return result
 
 
 @app.route('/api/ingestion-batches', methods=['POST'])
@@ -1179,6 +1636,172 @@ def promote_opportunity_ingestion_item(item_id):
                 (opportunity_id, item_id),
             )
             return jsonify({"opportunity_id": opportunity_id, "replayed": False}), 201
+
+
+def _application_response(cursor, application_id):
+    cursor.execute(
+        """SELECT a.id, a.opportunity_id, a.status, a.application_deadline, a.application_url,
+                  a.submitted_at, a.notes, a.required_documents, a.contact_name, a.contact_email,
+                  a.next_action, a.next_action_at, a.created_at, a.updated_at,
+                  o.title AS opportunity_title, o.organization, o.country, o.application_url AS opportunity_application_url
+           FROM applications a JOIN opportunities o ON o.id = a.opportunity_id
+           WHERE a.id = %s""",
+        (application_id,),
+    )
+    row = cursor.fetchone()
+    if not row:
+        return None
+    application = dict(row)
+    cursor.execute(
+        """SELECT id, event_type, content, occurred_at, created_at
+           FROM application_events WHERE application_id = %s
+           ORDER BY COALESCE(occurred_at, created_at::date) DESC, id DESC LIMIT 50""",
+        (application_id,),
+    )
+    application["events"] = [dict(event) for event in cursor.fetchall()]
+    return application
+
+
+@app.route('/api/applications', methods=['GET'])
+def list_applications():
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT a.id, a.opportunity_id, a.status, a.application_deadline, a.application_url,
+                              a.submitted_at, a.notes, a.required_documents, a.contact_name, a.contact_email,
+                              a.next_action, a.next_action_at, a.created_at, a.updated_at,
+                              o.title AS opportunity_title, o.organization, o.country,
+                              o.application_url AS opportunity_application_url
+                       FROM applications a JOIN opportunities o ON o.id = a.opportunity_id
+                       ORDER BY a.next_action_at NULLS LAST, a.application_deadline NULLS LAST, a.updated_at DESC"""
+                )
+                rows = [dict(row) for row in cur.fetchall()]
+                application_ids = [row["id"] for row in rows]
+                if application_ids:
+                    cur.execute(
+                        """SELECT id, application_id, event_type, content, occurred_at, created_at
+                           FROM application_events WHERE application_id = ANY(%s)
+                           ORDER BY COALESCE(occurred_at, created_at::date) DESC, id DESC""",
+                        (application_ids,),
+                    )
+                    events = cur.fetchall()
+                    grouped = {}
+                    for event in events:
+                        grouped.setdefault(event["application_id"], []).append({key: value for key, value in dict(event).items() if key != "application_id"})
+                    for row in rows:
+                        row["events"] = grouped.get(row["id"], [])[:50]
+        return jsonify({"applications": rows})
+    except Exception:
+        return jsonify({"error": "Applications are temporarily unavailable."}), 503
+
+
+@app.route('/api/applications', methods=['POST'])
+def create_application():
+    try:
+        application = validate_application_payload(request.get_json(silent=True))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM opportunities WHERE id = %s", (application["opportunity_id"],))
+                if not cur.fetchone():
+                    return jsonify({"error": "Opportunity not found."}), 404
+                cur.execute(
+                    """INSERT INTO applications
+                           (opportunity_id, status, application_deadline, application_url, submitted_at, notes,
+                            required_documents, contact_name, contact_email, next_action, next_action_at)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s)
+                       ON CONFLICT (opportunity_id) DO NOTHING RETURNING id""",
+                    (application["opportunity_id"], application["status"], application["application_deadline"],
+                     application["application_url"], application["submitted_at"], application["notes"],
+                     json.dumps(application["required_documents"]), application["contact_name"],
+                     application["contact_email"], application["next_action"], application["next_action_at"]),
+                )
+                inserted = cur.fetchone()
+                if not inserted:
+                    cur.execute("SELECT id FROM applications WHERE opportunity_id = %s", (application["opportunity_id"],))
+                    return jsonify({"error": "This opportunity is already in your application tracker.", "application_id": cur.fetchone()["id"]}), 409
+                application_id = inserted["id"]
+                cur.execute(
+                    "INSERT INTO application_events (application_id, event_type, content) VALUES (%s, 'other', 'Application tracker entry created.')",
+                    (application_id,),
+                )
+                created = _application_response(cur, application_id)
+        return jsonify({"application": created}), 201
+    except Exception:
+        return jsonify({"error": "The application could not be saved."}), 503
+
+
+@app.route('/api/applications/<int:application_id>', methods=['PATCH'])
+def update_application(application_id):
+    try:
+        updates = validate_application_payload(request.get_json(silent=True), partial=True)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    columns = {
+        "status": "status", "application_deadline": "application_deadline", "application_url": "application_url",
+        "submitted_at": "submitted_at", "notes": "notes", "required_documents": "required_documents",
+        "contact_name": "contact_name", "contact_email": "contact_email", "next_action": "next_action",
+        "next_action_at": "next_action_at",
+    }
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT status FROM applications WHERE id = %s FOR UPDATE", (application_id,))
+                existing = cur.fetchone()
+                if not existing:
+                    return jsonify({"error": "Application not found."}), 404
+                assignments, values = [], []
+                for key, value in updates.items():
+                    assignments.append(f"{columns[key]} = %s::jsonb" if key == "required_documents" else f"{columns[key]} = %s")
+                    values.append(json.dumps(value) if key == "required_documents" else value)
+                assignments.append("updated_at = CURRENT_TIMESTAMP")
+                cur.execute(
+                    f"UPDATE applications SET {', '.join(assignments)} WHERE id = %s",
+                    (*values, application_id),
+                )
+                if "status" in updates and updates["status"] != existing["status"]:
+                    cur.execute(
+                        "INSERT INTO application_events (application_id, event_type, content) VALUES (%s, 'outcome', %s)",
+                        (application_id, f"Status changed to {updates['status']}.")
+                    )
+                updated = _application_response(cur, application_id)
+        return jsonify({"application": updated})
+    except Exception:
+        return jsonify({"error": "The application could not be updated."}), 503
+
+
+@app.route('/api/applications/<int:application_id>/events', methods=['GET', 'POST'])
+def application_events(application_id):
+    if request.method == "POST":
+        try:
+            event = validate_application_event(request.get_json(silent=True))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM applications WHERE id = %s", (application_id,))
+                if not cur.fetchone():
+                    return jsonify({"error": "Application not found."}), 404
+                if request.method == "POST":
+                    cur.execute(
+                        "INSERT INTO application_events (application_id, event_type, content, occurred_at) VALUES (%s, %s, %s, %s) RETURNING id, event_type, content, occurred_at, created_at",
+                        (application_id, event["event_type"], event["content"], event["occurred_at"]),
+                    )
+                    created = dict(cur.fetchone())
+                    return jsonify({"event": created}), 201
+                cur.execute(
+                    """SELECT id, event_type, content, occurred_at, created_at FROM application_events
+                       WHERE application_id = %s ORDER BY COALESCE(occurred_at, created_at::date) DESC, id DESC LIMIT 50""",
+                    (application_id,),
+                )
+                events = [dict(row) for row in cur.fetchall()]
+        return jsonify({"events": events})
+    except Exception:
+        return jsonify({"error": "Application history is temporarily unavailable."}), 503
 
 
 @app.route('/api/opportunities', methods=['GET'])
@@ -1876,5 +2499,4 @@ def plan_trip():
     })
 
 if __name__ == '__main__':
-    run_migrations()
     app.run(host='127.0.0.1', port=5000, debug=False)

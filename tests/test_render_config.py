@@ -27,13 +27,14 @@ class RenderConfigurationTests(unittest.TestCase):
         self.assertNotIn("OLLAMA_BASE_URL", blueprint)
         self.assertNotIn("OMNIROUTE_BASE_URL", blueprint)
 
-    def test_container_validates_hosted_security_and_cloud_configuration_before_migrations(self):
+    def test_container_startup_validates_configuration_without_running_schema_migrations(self):
         dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        app_source = (ROOT / "app.py").read_text(encoding="utf-8")
         validate = dockerfile.index("python -m liveyours.env_check --hosted")
-        migrate = dockerfile.index("from migrations import run_migrations")
         gunicorn = dockerfile.index("gunicorn")
-        self.assertLess(validate, migrate)
-        self.assertLess(migrate, gunicorn)
+        self.assertLess(validate, gunicorn)
+        self.assertNotIn("run_migrations", dockerfile)
+        self.assertNotIn("run_migrations()", app_source)
 
 
 if __name__ == "__main__":

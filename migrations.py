@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DATABASE_URL = os.environ.get("DATABASE_URL")
+MIGRATION_DATABASE_URL = os.environ.get("MIGRATION_DATABASE_URL")
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 LOCK_ID = 731042031
 
@@ -83,9 +83,9 @@ def build_migration_plan(
 
 
 def run_migrations(database_url: str | None = None) -> list[str]:
-    url = database_url or DATABASE_URL
+    url = database_url or MIGRATION_DATABASE_URL
     if not url:
-        raise RuntimeError("DATABASE_URL is required to run database migrations")
+        raise RuntimeError("MIGRATION_DATABASE_URL is required to run database migrations")
 
     applied_now: list[str] = []
     try:
@@ -151,3 +151,8 @@ def run_migrations(database_url: str | None = None) -> list[str]:
     finally:
         connection.close()
     return applied_now
+
+
+if __name__ == "__main__":
+    applied_versions = run_migrations()
+    print(f"Migration run completed. Applied {len(applied_versions)} migration(s).")

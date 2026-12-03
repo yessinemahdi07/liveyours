@@ -51,3 +51,26 @@ test("opportunities page and API keep paste intake accessible and non-fetching",
   assert.match(api, /Idempotency-Key/);
   assert.doesNotMatch(page, /<a\b[^>]*href=\{url\}/i);
 });
+
+test("source registry lives inside the established Opportunities page and keeps manual links un-fetched", async () => {
+  const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
+  const api = await readFile(new URL("./api.ts", import.meta.url), "utf8");
+  assert.match(page, /Source registry/);
+  assert.match(page, /Public RSS feed/);
+  assert.match(page, /Public Atom feed/);
+  assert.match(page, /Manual link or pasted source/);
+  assert.match(page, /Paste content/);
+  assert.match(page, /Check feed/);
+  assert.match(page, /History/);
+  assert.match(page, /text-violet-700/);
+  assert.match(page, /border-\[#EAE5F2\]/);
+  assert.match(page, /getOpportunitySourceRuns/);
+  assert.match(page, /Assess readiness/);
+  const candidate = await readFile(new URL("src/pages/Candidate.tsx", frontendRoot), "utf8");
+  assert.match(candidate, /opportunity_id/);
+  assert.match(page, /candidate\?opportunity_id=/);
+  assert.match(api, /opportunity-sources/);
+  assert.match(api, /ingestOpportunitySource/);
+  assert.doesNotMatch(page, /fetch\(/);
+  assert.doesNotMatch(page, /scrape/i);
+});

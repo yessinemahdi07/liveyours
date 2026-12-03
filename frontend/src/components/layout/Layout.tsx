@@ -1,4 +1,4 @@
-import { Home, MessageSquare, Library, Activity, BarChart2, Clock, CheckCircle, LogOut, Briefcase, UserRound } from "lucide-react";
+import { Home, MessageSquare, Library, Activity, BarChart2, Clock, CheckCircle, LogOut, Briefcase, UserRound, ClipboardList } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useState } from "react";
 import GlobalActions from "./GlobalActions";
@@ -21,6 +21,7 @@ export default function Layout({ children, onSignOut }: { children: React.ReactN
     { name: "Library", path: "/library", icon: <Library size={20} /> },
     { name: "Opportunities", path: "/opportunities", icon: <Briefcase size={20} /> },
     { name: "Candidate", path: "/candidate", icon: <UserRound size={20} /> },
+    { name: "Applications", path: "/applications", icon: <ClipboardList size={20} /> },
     { name: "Log", path: "/log", icon: <Activity size={20} /> },
   ];
 
@@ -65,7 +66,7 @@ export default function Layout({ children, onSignOut }: { children: React.ReactN
       {moreOpen && <button aria-label="Close navigation menu" className="md:hidden fixed inset-0 z-40 bg-black/20" onClick={() => setMoreOpen(false)} />}
       {moreOpen && <div role="menu" aria-label="More destinations" className="md:hidden fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] right-3 z-50 w-48 rounded-2xl border border-gray-100 bg-white p-2 shadow-xl">
         <button role="menuitem" type="button" onClick={() => { setMoreOpen(false); window.dispatchEvent(new Event(CAPTURE_EVENT)); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-[#6C3BC1] hover:bg-violet-50"><Plus size={20} />Quick capture</button>
-        {navItems.filter((item) => ["History", "Done", "Library", "Opportunities", "Candidate"].includes(item.name)).map((item) => (
+        {navItems.filter((item) => ["History", "Done", "Library", "Opportunities", "Candidate", "Applications"].includes(item.name)).map((item) => (
           <Link role="menuitem" key={item.name} to={item.path} onClick={() => setMoreOpen(false)} className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-semibold text-gray-600 hover:bg-violet-50 hover:text-violet-700">{item.icon}{item.name}</Link>
         ))}
         <button role="menuitem" type="button" onClick={() => { setMoreOpen(false); void onSignOut(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-gray-600 hover:bg-violet-50"><LogOut size={20} />Sign out</button>
@@ -78,7 +79,7 @@ export default function Layout({ children, onSignOut }: { children: React.ReactN
               <div className={`${isActive ? 'scale-110' : ''} transition-transform`}>{item.icon}</div><span className="text-[9px] font-bold mt-0.5">{item.name}</span>
             </Link>;
           })}
-          <button type="button" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)} className={`flex min-h-12 flex-col items-center justify-center px-1 py-1.5 ${moreOpen || ["/history", "/completed", "/library", "/opportunities", "/candidate"].some((path) => location.pathname.startsWith(path)) ? "text-[#7C3AED]" : "text-gray-400"}`}>
+          <button type="button" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen((open) => !open)} className={`flex min-h-12 flex-col items-center justify-center px-1 py-1.5 ${moreOpen || ["/history", "/completed", "/library", "/opportunities", "/candidate", "/applications"].some((path) => location.pathname.startsWith(path)) ? "text-[#7C3AED]" : "text-gray-400"}`}>
             <MoreHorizontal size={20} /><span className="text-[9px] font-bold mt-0.5">More</span>
           </button>
         </div>

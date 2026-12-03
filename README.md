@@ -16,10 +16,13 @@ Copy-ready [LinkedIn project description and five illustrative media screenshots
 - Record study, gym, running, sleep, and expenses from a phone.
 - Review weekly and monthly activity trends.
 - Keep study documents in a library, attach them to contextual chat, and generate active-recall cards from the latest upload.
-- Paste multiple job, study, scholarship, and research announcements into the Opportunities page; explicitly process candidates with schema-validated AI extraction, review and edit the results, then approve before saving canonical records. Source pages are not fetched.
+- Register public RSS and Atom feeds for bounded, on-demand discovery; save manual LinkedIn references and paste their content without fetching restricted pages. Discovered candidates remain in the existing extraction and human-review workflow until approved.
 - Maintain a versioned Candidate profile and evidence portfolio, structure opportunity requirements, and create separate deterministic eligibility and profile-alignment snapshots with improvement actions.
+- Track applications against approved opportunities, including lifecycle status, deadlines, next actions, document checklists, contacts, notes and a dated interaction history. Submission status is owner-entered; LiveYours does not submit applications.
 - Continue AI chats in named threads and switch between quick, study, project, and reflection modes.
 - Build budget-first day-trip outlines, with deterministic distance and fuel estimates when AI is unavailable.
+
+Public feed discovery is on-demand and subject to explicit source registration. Feed results enter the existing candidate review workflow. Continuous polling, scheduled deadline monitoring, Telegram notifications, and Cloudflare Cron/Queues integration are not implemented yet. The application tracker schema is migration 0009 and must be rehearsed before deployment.
 
 ## Product principles
 
@@ -47,7 +50,7 @@ React + Vite static bundle ── same-origin JSON API ── Flask application
 
 The Render service serves both the API and compiled frontend. Its custom domain reaches Render directly, so sign-in, logging, and database-backed records do not depend on the development PC or OmniRoute. Render is configured for manual deploys. The current Render Free instance can sleep while idle and take time to wake; it is reachable without the PC, but it is not guaranteed to stay warm. A local `.env` does not configure Render: set provider secrets and `CLOUD_AI_FALLBACK=true` in Render's environment settings, then deploy, before hosted AI can use them while the PC is off.
 
-Flask route handlers remain in `app.py` for compatibility. AI provider selection and bounded failover live in `liveyours/ai/providers.py`; document parsing and extraction limits live in `liveyours/documents.py`. SQL migrations are ordered and checksum-verified at startup. This is an incremental separation of high-risk service boundaries, not a claim that the application is already split into independent services.
+Flask route handlers remain in `app.py` for compatibility. AI provider selection and bounded failover live in `liveyours/ai/providers.py`; document parsing and extraction limits live in `liveyours/documents.py`. SQL migrations are ordered and checksum-verified by an explicit release command, not by ordinary web startup. This is an incremental separation of high-risk service boundaries, not a claim that the application is already split into independent services.
 
 ### AI provider configuration
 
@@ -71,7 +74,7 @@ Browser authentication uses a signed, HTTP-only, SameSite=Lax session cookie; pr
 1. Copy `.env.example` to `.env` and fill in local values. Never commit `.env` or real user data.
 2. Install Python packages with `python -m pip install -r requirements.txt`.
 3. Install frontend packages with `cd frontend && npm ci`.
-4. Build the UI with `npm run build`, then return to the repository root and start Flask with `python app.py`.
+4. Build the UI with `npm run build`, then return to the repository root and start Flask with `python app.py`. Schema changes require a separate, intentional migration command; see `DEPLOYMENT.md`.
 5. Ensure PostgreSQL is available and Tesseract is installed if you want OCR locally.
 
 ## AI coding agents

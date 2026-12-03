@@ -25,6 +25,49 @@ class RuntimeTests(unittest.TestCase):
         self.assertIn("Rate limit exceeded", details)
         self.assertNotIn("sk-or-v1-1234567890abcdef", details)
 
+    def test_get_db_uses_a_bounded_connection_timeout(self):
+        test_database_url = "postgresql://db.example.test/liveyours"
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        with patch.object(live, "DATABASE_URL", test_database_url), patch.object(
+            live.psycopg2, "connect", return_value=connection
+        ) as connect:
+            with live.get_db():
+                pass
+
+        connect.assert_called_once_with(
+            test_database_url,
+            cursor_factory=live.RealDictCursor,
+            connect_timeout=10,
+        )
+
+    def test_get_db_closes_connection_after_successful_transaction(self):
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        with patch.object(live, "DATABASE_URL", "postgresql://synthetic.invalid/test"), patch.object(
+            live.psycopg2, "connect", return_value=connection
+        ):
+            with live.get_db() as opened:
+                self.assertIs(opened, connection)
+
+        connection.close.assert_called_once_with()
+        connection.__exit__.assert_called_once_with(None, None, None)
+
+    def test_get_db_closes_connection_after_failed_transaction(self):
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        failure = RuntimeError("synthetic transaction failure")
+        with patch.object(live, "DATABASE_URL", "postgresql://synthetic.invalid/test"), patch.object(
+            live.psycopg2, "connect", return_value=connection
+        ):
+            with self.assertRaisesRegex(RuntimeError, "synthetic transaction failure"):
+                with live.get_db():
+                    raise failure
+
+        connection.close.assert_called_once_with()
+        self.assertEqual(connection.__exit__.call_args.args[:2], (RuntimeError, failure))
+        self.assertIsNotNone(connection.__exit__.call_args.args[2])
+
     def setUp(self):
         reset_gateway_state()
         self.original = {

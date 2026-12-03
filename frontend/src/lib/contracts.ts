@@ -144,6 +144,42 @@ export interface OpportunityCategoriesResponse {
   categories: OpportunityCategory[];
 }
 
+export type RegisteredOpportunitySourceType = "rss" | "atom" | "manual";
+export type RegisteredOpportunitySourceStatus = "never" | "running" | "succeeded" | "partial_failure" | "failed";
+
+export interface RegisteredOpportunitySource {
+  id: number;
+  name: string;
+  source_type: RegisteredOpportunitySourceType;
+  source_url: string | null;
+  source_category: "university" | "research" | "employer" | "job_board" | "scholarship" | "linkedin" | "other";
+  geographic_scope: string | null;
+  country: string | null;
+  enabled: boolean;
+  category_ids: OpportunityCategoryId[];
+  ingestion_config: { max_entries: number };
+  last_attempted_at: string | null;
+  last_succeeded_at: string | null;
+  last_status: RegisteredOpportunitySourceStatus;
+  last_error_code: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OpportunitySourceRun {
+  id: number;
+  source_id: number;
+  status: "queued" | "running" | "succeeded" | "partial_failure" | "failed";
+  batch_id: number | null;
+  discovered_count: number;
+  created_count: number;
+  duplicate_count: number;
+  error_code: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
 export interface OpportunityIngestionItem {
   id: number;
   candidate_title: string | null;
@@ -233,6 +269,38 @@ export interface CanonicalOpportunity {
   verification_status: string;
   deadlines: OpportunityDeadline[];
   opportunity_version?: number;
+}
+
+export type ApplicationStatus = "saved" | "interested" | "preparing" | "submitted" | "interviewing" | "accepted" | "rejected";
+
+export interface ApplicationEvent {
+  id: number;
+  event_type: "note" | "contact" | "interview" | "outcome" | "other";
+  content: string;
+  occurred_at: string | null;
+  created_at: string;
+}
+
+export interface ApplicationRecord {
+  id: number;
+  opportunity_id: number;
+  status: ApplicationStatus;
+  application_deadline: string | null;
+  application_url: string | null;
+  submitted_at: string | null;
+  notes: string;
+  required_documents: Array<{ name: string; complete: boolean }>;
+  contact_name: string | null;
+  contact_email: string | null;
+  next_action: string | null;
+  next_action_at: string | null;
+  created_at: string;
+  updated_at: string;
+  opportunity_title: string;
+  organization: string | null;
+  country: string | null;
+  opportunity_application_url: string | null;
+  events: ApplicationEvent[];
 }
 
 export type CandidateProfile = {

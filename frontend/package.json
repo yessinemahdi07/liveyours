@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test src/lib/mobile-resilience.test.ts src/lib/opportunities.test.ts src/lib/candidate.test.ts",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test src/lib/mobile-resilience.test.ts src/lib/opportunities.test.ts src/lib/candidate.test.ts src/lib/applications.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

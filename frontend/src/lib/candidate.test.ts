@@ -9,6 +9,9 @@ test("candidate page exposes profile, evidence, tri-state eligibility and distin
   assert.match(page, /Competitiveness alignment/);
   assert.match(page, /not an admission or hiring probability/);
   assert.match(page, /Save profile version/);
+  assert.match(page, /focus:border-violet-500 focus:ring-2 focus:ring-violet-100/);
+  assert.match(page, /bg-violet-700/);
+  assert.doesNotMatch(page, /focus:border-\[#376B59\]|focus:ring-\[#D4E7DE\]/);
 });
 
 test("candidate page and APIs keep the experience responsive and authenticated", async () => {

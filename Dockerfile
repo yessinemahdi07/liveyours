@@ -18,4 +18,4 @@ COPY app.py migrations.py ./
 COPY liveyours/ ./liveyours/
 COPY migrations/ ./migrations/
 COPY --from=frontend-build /build/frontend/dist ./frontend/dist
-CMD ["sh", "-c", "python -m liveyours.env_check --hosted && python -c 'from migrations import run_migrations; run_migrations()' && exec gunicorn --workers 1 --threads 4 --bind 0.0.0.0:${PORT:-10000} app:app"]
+CMD ["sh", "-c", "python -m liveyours.env_check --hosted && exec gunicorn --workers 1 --threads 4 --bind 0.0.0.0:${PORT:-10000} app:app"]
