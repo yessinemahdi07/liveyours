@@ -76,7 +76,10 @@ def validate_application_payload(payload: object, *, partial: bool = False) -> d
             value = payload.get(key)
             if value is not None and (not isinstance(value, str) or len(value.strip()) > limit):
                 raise ValueError(f"{key.replace('_', ' ').capitalize()} is too long or invalid.")
-            result[key] = value.strip() if isinstance(value, str) and value.strip() else None
+            normalized_value = value.strip() if isinstance(value, str) and value.strip() else None
+            if key == "notes":
+                normalized_value = normalized_value or ""
+            result[key] = normalized_value
     if result.get("contact_email") and not _EMAIL.fullmatch(result["contact_email"]):
         raise ValueError("Contact email is invalid.")
 

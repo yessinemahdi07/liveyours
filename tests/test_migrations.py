@@ -317,8 +317,22 @@ class OpportunitySourceMigrationTests(unittest.TestCase):
         ]
         pending = build_migration_plan(files, applied, history_exists=True)
         self.assertEqual([path.name for path in pending], [
-            "0008_opportunity_source_registry.sql", "0009_applications.sql"
+            "0008_opportunity_source_registry.sql", "0009_applications.sql",
+            "0010_runtime_role.sql",
         ])
+
+    def test_runtime_role_migration_is_non_login_and_keeps_migration_schema_private(self):
+        path = Path(__file__).resolve().parents[1] / "migrations" / "0010_runtime_role.sql"
+        sql = path.read_text(encoding="utf-8").lower()
+        self.assertIn("create role liveyours_runtime", sql)
+        self.assertIn("nologin inherit", sql)
+        self.assertIn("nosuperuser", sql)
+        self.assertIn("nobypassrls", sql)
+        self.assertIn("grant select, insert, update, delete on all tables in schema public", sql)
+        self.assertIn("create policy liveyours_runtime_access", sql)
+        self.assertIn("to liveyours_runtime using (true) with check (true)", sql)
+        self.assertNotIn("grant all on schema liveyours_private", sql)
+        self.assertNotIn("password", sql)
 
 
 if __name__ == "__main__":

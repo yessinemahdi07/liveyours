@@ -29,6 +29,10 @@ class ApplicationValidationTests(unittest.TestCase):
         ])
         self.assertEqual(result["notes"], "Ask professor for a recommendation.")
 
+    def test_omitted_notes_default_to_empty_text_for_database_not_null_column(self):
+        result = validate_application_payload({"opportunity_id": 12})
+        self.assertEqual(result["notes"], "")
+
     def test_statuses_match_application_lifecycle(self):
         self.assertEqual(APPLICATION_STATUSES, {
             "saved", "interested", "preparing", "submitted", "interviewing", "accepted", "rejected"

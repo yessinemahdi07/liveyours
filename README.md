@@ -22,7 +22,7 @@ Copy-ready [LinkedIn project description and five illustrative media screenshots
 - Continue AI chats in named threads and switch between quick, study, project, and reflection modes.
 - Build budget-first day-trip outlines, with deterministic distance and fuel estimates when AI is unavailable.
 
-Public feed discovery is on-demand and subject to explicit source registration. Feed results enter the existing candidate review workflow. Continuous polling, scheduled deadline monitoring, Telegram notifications, and Cloudflare Cron/Queues integration are not implemented yet. The application tracker schema is migration 0009 and must be rehearsed before deployment.
+Public feed discovery is on-demand and subject to explicit source registration. Feed results enter the existing candidate review workflow. Continuous polling, scheduled deadline monitoring, Telegram notifications, and Cloudflare Cron/Queues integration are not implemented yet. Application tracking and the non-login runtime privilege group are migrations 0009–0010 and must be rehearsed before deployment.
 
 ## Product principles
 
@@ -85,7 +85,7 @@ The repository includes portable agent guidance in `AGENTS.md`, with short Claud
 
 Log a daily Screen Time total manually in the mobile logger. To add a one-tap iPhone Shortcut that opens the preselected form, follow [the iOS Screen Time guide](docs/IOS_SCREEN_TIME.md). Automatic import requires a native iOS app and Apple Screen Time entitlements; the website and Shortcut cannot read that data directly.
 
-The production Docker image installs Tesseract and builds the frontend itself. Set `APP_USERNAME`, `APP_PASSWORD`, `SESSION_SECRET_KEY`, `DATABASE_URL`, and the selected cloud AI keys in the hosting provider's secret environment settings. Render configuration declares the provider names and model defaults; an existing Render service still needs its secrets added in the dashboard. Keep `CLOUD_AI_FALLBACK=true` in Render if hosted AI should work while the PC is off. The local `.env` does not configure Render. Non-AI logging works independently of all model providers.
+The production Docker image installs Tesseract and builds the frontend itself. Set `APP_USERNAME`, `APP_PASSWORD`, `SESSION_SECRET_KEY`, the least-privilege runtime `DATABASE_URL`, and selected cloud AI keys in the hosting provider's secret environment settings. Keep the privileged `MIGRATION_DATABASE_URL` out of the web service. Render configuration declares provider names and model defaults; an existing Render service still needs secrets added in its dashboard. Keep `CLOUD_AI_FALLBACK=true` in Render if hosted AI should work while the PC is off. The local `.env` does not configure Render. Non-AI logging works independently of model providers.
 
 ## Verification
 
