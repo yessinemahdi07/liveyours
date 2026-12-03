@@ -231,5 +231,3 @@ export function toRegistryPayload(source: GlobalOpportunitySource) {
     refresh_interval_minutes: 360,
   };
 }
-
-\n

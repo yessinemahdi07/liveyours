@@ -278,5 +278,3 @@ function CountryDetails({ country, opportunities, resources }: { country: string
     </div>
   );
 }
-
-\n
