@@ -750,6 +750,8 @@ def get_opportunity_categories():
 
 
 SOURCE_CATEGORIES = {"university", "research", "employer", "job_board", "scholarship", "linkedin", "other"}
+MAX_CURATED_SOURCE_IMPORT = 50
+CURATED_SOURCE_IMPORT_LOCK = 5_176_204_031_917
 SOURCE_TYPES = {"rss", "atom", "manual"}
 SOURCE_FIELDS = {"internships", "fellowships", "phd", "masters", "work", "cdi", "free_online_courses", "scholarships"}
 SOURCE_ERROR_MESSAGES = {
@@ -863,6 +865,19 @@ def _registered_source_response(cursor, source_id):
     return dict(row) if row else None
 
 
+def _normalized_registered_source_url(source_url):
+    if not isinstance(source_url, str) or not source_url.strip():
+        return None
+    parsed = urlsplit(source_url.strip())
+    hostname = (parsed.hostname or "").lower()
+    if not hostname:
+        return None
+    port = parsed.port
+    netloc = hostname if port in (None, 443) else f"{hostname}:{port}"
+    path = parsed.path.rstrip("/") or "/"
+    return (parsed.scheme.lower(), netloc, path, parsed.query)
+
+
 @app.route('/api/opportunity-sources', methods=['GET'])
 def list_opportunity_sources():
     try:
@@ -910,6 +925,71 @@ def create_opportunity_source():
         return jsonify({"source": created}), 201
     except Exception:
         return jsonify({"error": "This source could not be saved."}), 503
+
+
+@app.route('/api/opportunity-sources/import-curated', methods=['POST'])
+def import_curated_opportunity_sources():
+    payload = request.get_json(silent=True)
+    raw_sources = payload.get("sources") if isinstance(payload, dict) else None
+    if not isinstance(raw_sources, list) or not raw_sources or len(raw_sources) > MAX_CURATED_SOURCE_IMPORT:
+        return jsonify({"error": f"Send between 1 and {MAX_CURATED_SOURCE_IMPORT} curated sources."}), 400
+    try:
+        sources = []
+        seen_urls = set()
+        skipped_count = 0
+        for item in raw_sources:
+            source = _validate_source_payload(item)
+            if not source.get("source_url"):
+                raise ValueError("Curated sources need a secure HTTPS reference URL.")
+            normalized_url = _normalized_registered_source_url(source["source_url"])
+            if not normalized_url:
+                raise ValueError("Curated source URL is invalid.")
+            if normalized_url in seen_urls:
+                skipped_count += 1
+                continue
+            seen_urls.add(normalized_url)
+            sources.append((source, normalized_url))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    try:
+        created = []
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                # Serialize directory imports so concurrent page loads cannot create duplicates.
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (CURATED_SOURCE_IMPORT_LOCK,))
+                cur.execute(
+                    "SELECT id, source_url FROM opportunity_registered_sources WHERE source_url IS NOT NULL FOR UPDATE"
+                )
+                existing_urls = {
+                    _normalized_registered_source_url(row.get("source_url"))
+                    for row in cur.fetchall()
+                    if isinstance(row, dict)
+                }
+                for source, normalized_url in sources:
+                    if normalized_url in existing_urls:
+                        skipped_count += 1
+                        continue
+                    cur.execute(
+                        """INSERT INTO opportunity_registered_sources
+                               (name, source_type, source_url, source_category, geographic_scope, country, enabled, ingestion_config)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb) RETURNING id""",
+                        (source["name"], source["source_type"], source["source_url"], source["source_category"],
+                         source["geographic_scope"], source["country"], source["enabled"], json.dumps(source["ingestion_config"])),
+                    )
+                    source_id = cur.fetchone()["id"]
+                    for category_id in source["category_ids"]:
+                        cur.execute(
+                            "INSERT INTO opportunity_registered_source_categories (source_id, category_id) VALUES (%s, %s)",
+                            (source_id, category_id),
+                        )
+                    registered_source = _registered_source_response(cur, source_id)
+                    if registered_source:
+                        created.append(registered_source)
+                    existing_urls.add(normalized_url)
+        return jsonify({"sources": created, "created_count": len(created), "skipped_count": skipped_count})
+    except Exception:
+        return jsonify({"error": "Curated sources could not be imported."}), 503
 
 
 @app.route('/api/opportunity-sources/<int:source_id>', methods=['PUT'])

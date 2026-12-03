@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import GlobalOpportunityExplorer from "../components/GlobalOpportunityExplorer";
-import { toRegistryPayload, type GlobalOpportunitySource } from "../lib/global-opportunity-sources";
+import { findUnregisteredOpportunitySources, GLOBAL_OPPORTUNITY_SOURCES, toRegistryPayload, type GlobalOpportunitySource } from "../lib/global-opportunity-sources";
 import type {
   CanonicalOpportunity,
   OpportunityCategory,
@@ -282,6 +282,8 @@ export default function Opportunities() {
   const [editingSourceId, setEditingSourceId] = useState<number | null>(null);
   const [busySourceId, setBusySourceId] = useState<number | null>(null);
   const [sourceLoadError, setSourceLoadError] = useState("");
+  const [sourceImportMessage, setSourceImportMessage] = useState("");
+  const [sourceImportError, setSourceImportError] = useState("");
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [text, setText] = useState("");
@@ -303,6 +305,23 @@ export default function Opportunities() {
       const sourceResult = await api.getOpportunitySources();
       setSources(sourceResult.sources);
       setSourceLoadError("");
+      const missingSources = findUnregisteredOpportunitySources(GLOBAL_OPPORTUNITY_SOURCES, sourceResult.sources);
+      if (missingSources.length) {
+        setSourceImportError("");
+        try {
+          const imported = await api.importCuratedOpportunitySources(missingSources.map(toRegistryPayload));
+          const refreshedSources = await api.getOpportunitySources();
+          setSources(refreshedSources.sources);
+          setSourceImportMessage(imported.created_count > 0
+            ? `${imported.created_count} curated opportunity sources were added to your registry. Manual links are references and are never fetched.`
+            : "Your curated opportunity sources are already in the registry.");
+        } catch {
+          setSourceImportError("Curated sources could not all be saved automatically. Refresh this page to retry.");
+        }
+      } else {
+        setSourceImportError("");
+        setSourceImportMessage("");
+      }
     } catch {
       setSourceLoadError("The source registry is unavailable. Check that migration 0008 has been applied.");
     }
@@ -550,7 +569,7 @@ export default function Opportunities() {
         <div className="mb-5">
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Discovery sources</p>
           <h2 id="sources-title" className="mt-1 text-xl font-semibold text-[#211D2B]">Source registry</h2>
-          <p className="mt-1 max-w-3xl text-sm leading-6 text-[#777181]">Register public RSS and Atom feeds for a bounded on-demand check. Manual links, including LinkedIn, are saved as references and never fetched.</p>
+          <p className="mt-1 max-w-3xl text-sm leading-6 text-[#777181]">The curated worldwide directory is added to this registry automatically. Public RSS/Atom feeds can be checked; manual links, including LinkedIn, remain references and are never fetched.</p>
         </div>
         <form onSubmit={(event) => void saveSource(event)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className="block text-xs font-semibold text-[#514B5E]">Source name
@@ -611,6 +630,8 @@ export default function Opportunities() {
 
         <div className="mt-5 space-y-3">
           {sourceLoadError && <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">{sourceLoadError}</p>}
+          {sourceImportMessage && <p role="status" className="rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-900">{sourceImportMessage}</p>}
+          {sourceImportError && <p role="alert" className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">{sourceImportError}</p>}
           {isLoading ? <p role="status" className="text-sm text-[#777181]">Loading registered sources…</p> : sources.length === 0 ? (
             <p className="rounded-2xl border border-dashed border-[#DCD5E7] bg-[#FCFBFE] p-4 text-sm text-[#777181]">No sources registered yet. Add a public feed or a manual reference above.</p>
           ) : sources.map((source) => (

@@ -13,6 +13,7 @@ import { OPPORTUNITY_CATEGORIES } from "./opportunities";
 
 type JsonBody = Record<string, unknown>;
 type Guard<T> = (value: unknown) => value is T;
+type OpportunitySourceRegistrationPayload = Omit<RegisteredOpportunitySource, "id" | "last_attempted_at" | "last_succeeded_at" | "last_status" | "last_error_code" | "created_at" | "updated_at" | "ingestion_config"> & { max_entries: number; refresh_interval_minutes: number };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly payload: unknown) {
@@ -168,7 +169,16 @@ export const api = {
     (value): value is { sources: RegisteredOpportunitySource[] } => isRecord(value)
       && Array.isArray(value.sources) && value.sources.every(isRegisteredOpportunitySource),
   ),
-  createOpportunitySource: (source: Omit<RegisteredOpportunitySource, "id" | "last_attempted_at" | "last_succeeded_at" | "last_status" | "last_error_code" | "created_at" | "updated_at" | "ingestion_config"> & { max_entries: number; refresh_interval_minutes: number }) =>
+  importCuratedOpportunitySources: (sources: OpportunitySourceRegistrationPayload[]) =>
+    requestObject<{ sources: RegisteredOpportunitySource[]; created_count: number; skipped_count: number }>(
+      "/api/opportunity-sources/import-curated",
+      (value): value is { sources: RegisteredOpportunitySource[]; created_count: number; skipped_count: number } => isRecord(value)
+        && Array.isArray(value.sources) && value.sources.every(isRegisteredOpportunitySource)
+        && isNumber(value.created_count) && Number.isInteger(value.created_count) && value.created_count >= 0
+        && isNumber(value.skipped_count) && Number.isInteger(value.skipped_count) && value.skipped_count >= 0,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sources }) },
+    ),
+  createOpportunitySource: (source: OpportunitySourceRegistrationPayload) =>
     requestObject<{ source: RegisteredOpportunitySource }>("/api/opportunity-sources", isRegisteredOpportunitySourceResponse, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(source),
     }),

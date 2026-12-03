@@ -50,8 +50,8 @@ export const GLOBAL_OPPORTUNITY_SOURCES: GlobalOpportunitySource[] = [
   {
     id: "cybersecurity-jobs-rss", name: "Cybersecurity Jobs RSS", url: "https://cybersecurityjobs.tech/", feedUrl: "https://cybersecurityjobs.tech/feed.xml",
     region: "Worldwide", group: "cybersecurity", sourceCategory: "job_board", opportunityCategories: JOBS, specialties: CYBER,
-    description: "Cybersecurity vacancy feed. This exact RSS endpoint is already registered in your source list; manual references elsewhere are not auto-fetched.",
-    cycle: "check", cycleLabel: "Feed already registered", eligibilityNote: "Check each vacancy for location, work authorization and relocation support.",
+    description: "Cybersecurity vacancy feed. This is the only directory entry registered as RSS; other directory links are stored as manual references and are never fetched.",
+    cycle: "check", cycleLabel: "Public vacancy feed", eligibilityNote: "Check each vacancy for location, work authorization and relocation support.",
   },
   {
     id: "euraxess", name: "EURAXESS Jobs", url: "https://euraxess.ec.europa.eu/jobs/search", region: "Europe and international", group: "academic", sourceCategory: "research", opportunityCategories: ["phd", "fellowships", "internships"], specialties: ["research", "all"],
@@ -230,4 +230,30 @@ export function toRegistryPayload(source: GlobalOpportunitySource) {
     max_entries: 25,
     refresh_interval_minutes: 360,
   };
+}
+
+export function findUnregisteredOpportunitySources(
+  sources: GlobalOpportunitySource[],
+  registeredSources: Array<Pick<RegisteredOpportunitySource, "source_url">>,
+): GlobalOpportunitySource[] {
+  const registeredUrls = new Set(registeredSources.map((source) => normalizeRegistryUrl(source.source_url)).filter(Boolean));
+  const seen = new Set<string>();
+  return sources.filter((source) => {
+    const url = normalizeRegistryUrl(source.feedUrl ?? source.url);
+    if (!url || registeredUrls.has(url) || seen.has(url)) return false;
+    seen.add(url);
+    return true;
+  });
+}
+
+function normalizeRegistryUrl(value: string | null): string {
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    url.hash = "";
+    url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+    return url.toString();
+  } catch {
+    return value.trim().toLocaleLowerCase().replace(/\/+$/, "");
+  }
 }

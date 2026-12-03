@@ -79,6 +79,15 @@ test("source registry lives inside the established Opportunities page and keeps 
   assert.doesNotMatch(page, /scrape/i);
 });
 
+test("curated worldwide sources sync idempotently into the authenticated registry on first visit", async () => {
+  const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
+  const api = await readFile(new URL("src/lib/api.ts", frontendRoot), "utf8");
+  assert.match(page, /findUnregisteredOpportunitySources\(GLOBAL_OPPORTUNITY_SOURCES, sourceResult\.sources\)/);
+  assert.match(page, /api\.importCuratedOpportunitySources\(missingSources\.map\(toRegistryPayload\)\)/);
+  assert.match(page, /Manual links are references and are never fetched/);
+  assert.match(api, /"\/api\/opportunity-sources\/import-curated"/);
+});
+
 test("worldwide explorer is integrated with canonical opportunities and the source registry", async () => {
   const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
   const explorer = await readFile(new URL("src/components/GlobalOpportunityExplorer.tsx", frontendRoot), "utf8");

@@ -265,6 +265,89 @@ class OpportunitySourceApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 401)
             response = self.client.get("/api/opportunity-sources/1/runs")
             self.assertEqual(response.status_code, 401)
+            response = self.client.post("/api/opportunity-sources/import-curated", json={"sources": []})
+            self.assertEqual(response.status_code, 401)
+        get_db.assert_not_called()
+
+    def test_curated_source_import_is_idempotent_and_stores_links_as_references(self):
+        self.authenticate()
+
+        class ImportCursor(_FakeCursor):
+            def __init__(self):
+                super().__init__({})
+                self.last = None
+                self.inserted = []
+                self.category_inserts = []
+                self.existing = [{"id": 4, "source_url": "https://euraxess.ec.europa.eu/jobs/search/"}]
+
+            def execute(self, query, params=None):
+                normalized = " ".join(query.lower().split())
+                self.statements.append(normalized)
+                if normalized.startswith("select id, source_url from opportunity_registered_sources"):
+                    self.last = list(self.existing)
+                elif normalized.startswith("insert into opportunity_registered_sources"):
+                    self.inserted.append(params)
+                    self.last = {"id": 20 + len(self.inserted)}
+                    self.existing.append({"id": self.last["id"], "source_url": params[2]})
+                elif normalized.startswith("insert into opportunity_registered_source_categories"):
+                    self.category_inserts.append(params)
+                    self.last = None
+                else:
+                    self.last = None
+
+            def fetchall(self):
+                return self.last or []
+
+        cursor = ImportCursor()
+        sources_payload = [
+            {"name": "EURAXESS", "source_type": "manual", "source_url": "https://euraxess.ec.europa.eu/jobs/search", "source_category": "research", "category_ids": ["phd"]},
+            {"name": "Official careers", "source_type": "manual", "source_url": "https://careers.example.org/security", "source_category": "employer", "category_ids": ["work"]},
+            {"name": "Duplicate", "source_type": "manual", "source_url": "https://careers.example.org/security/", "source_category": "employer", "category_ids": ["work"]},
+        ]
+        response_source = {
+            "id": 21, "name": "Official careers", "source_type": "manual", "source_url": "https://careers.example.org/security",
+            "source_category": "employer", "geographic_scope": None, "country": None, "enabled": True,
+            "last_attempted_at": None, "last_succeeded_at": None, "last_status": "never", "last_error_code": None,
+            "ingestion_config": {"max_entries": 25, "refresh_interval_minutes": 360},
+            "created_at": "2026-12-03T00:00:00+00:00", "updated_at": "2026-12-03T00:00:00+00:00", "category_ids": ["work"],
+        }
+        with patch.object(live, "get_db", return_value=_FakeConnection(cursor)), \
+             patch.object(live, "_registered_source_response", return_value=response_source), \
+             patch.object(live, "fetch_public_feed") as fetch:
+            response = self.client.post(
+                "/api/opportunity-sources/import-curated",
+                headers={"Origin": "http://localhost"},
+                json={"sources": sources_payload},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["created_count"], 1)
+        self.assertEqual(response.json["skipped_count"], 2)
+        self.assertEqual(len(response.json["sources"]), 1)
+        self.assertEqual(len(cursor.inserted), 1)
+        self.assertEqual(cursor.inserted[0][1], "manual")
+        self.assertIn("pg_advisory_xact_lock", " ".join(cursor.statements))
+        with patch.object(live, "get_db", return_value=_FakeConnection(cursor)), \
+             patch.object(live, "_registered_source_response", return_value=response_source):
+            replay = self.client.post(
+                "/api/opportunity-sources/import-curated",
+                headers={"Origin": "http://localhost"},
+                json={"sources": sources_payload},
+            )
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json["created_count"], 0)
+        self.assertEqual(replay.json["skipped_count"], 3)
+        fetch.assert_not_called()
+
+    def test_curated_source_import_rejects_unsafe_payload_before_database_access(self):
+        self.authenticate()
+        with patch.object(live, "get_db") as get_db:
+            response = self.client.post(
+                "/api/opportunity-sources/import-curated",
+                headers={"Origin": "http://localhost"},
+                json={"sources": [{"name": "Unsafe", "source_type": "manual", "source_url": "http://127.0.0.1/private", "source_category": "other"}]},
+            )
+        self.assertEqual(response.status_code, 400)
         get_db.assert_not_called()
 
     def test_invalid_feed_registration_is_rejected_before_database_access(self):

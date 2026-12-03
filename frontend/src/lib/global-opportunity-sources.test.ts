@@ -5,6 +5,7 @@ import {
   GLOBAL_OPPORTUNITY_SOURCES,
   filterOpportunitySources,
   filterOpportunitiesBySpecialty,
+  findUnregisteredOpportunitySources,
   getOpportunitySourceCycle,
   normalizeCountryName,
   toRegistryPayload,
@@ -56,6 +57,16 @@ test("source directory saves ordinary links as references and only labels the kn
   assert.equal(toRegistryPayload(jobFeed).source_url, "https://cybersecurityjobs.tech/feed.xml");
   assert.equal(toRegistryPayload(scholarship).source_type, "manual");
   assert.equal(toRegistryPayload(scholarship).source_url, scholarship.url);
+});
+
+test("auto-import selects only missing URLs and normalizes trailing slashes", () => {
+  const existing = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "cybersecurity-jobs-rss");
+  assert.ok(existing);
+  const missing = findUnregisteredOpportunitySources(GLOBAL_OPPORTUNITY_SOURCES, [
+    { source_url: "https://cybersecurityjobs.tech/feed.xml/" },
+  ]);
+  assert.equal(missing.length, GLOBAL_OPPORTUNITY_SOURCES.length - 1);
+  assert.equal(missing.some((source) => source.id === existing.id), false);
 });
 
 test("time-limited programme labels switch to closed after their verified deadline", () => {
