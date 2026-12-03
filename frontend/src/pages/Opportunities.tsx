@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
+import GlobalOpportunityExplorer from "../components/GlobalOpportunityExplorer";
+import { toRegistryPayload, type GlobalOpportunitySource } from "../lib/global-opportunity-sources";
 import type {
   CanonicalOpportunity,
   OpportunityCategory,
@@ -502,6 +504,15 @@ export default function Opportunities() {
     } finally { setBusyId(null); }
   };
 
+  const addDirectorySource = async (resource: GlobalOpportunitySource) => {
+    const sourceUrl = (resource.feedUrl ?? resource.url).trim().toLocaleLowerCase().replace(/\/+$/, "");
+    if (sources.some((source) => source.source_url?.trim().toLocaleLowerCase().replace(/\/+$/, "") === sourceUrl)) {
+      throw new Error("This source is already in your registry.");
+    }
+    const result = await api.createOpportunitySource(toRegistryPayload(resource));
+    setSources((current) => [result.source, ...current.filter((source) => source.id !== result.source.id)]);
+  };
+
   const categoryCounts = new Map(categories.map((category) => [category.id, category.opportunity_count]));
 
   return (
@@ -511,6 +522,8 @@ export default function Opportunities() {
         <h1 className="text-3xl font-bold tracking-tight text-[#211D2B]">Opportunities</h1>
         <p className="max-w-2xl text-sm leading-6 text-[#777181]">Paste announcements, review extracted facts, then approve and add them to your tracker.</p>
       </header>
+
+      <GlobalOpportunityExplorer opportunities={opportunities} registeredSources={sources} onSaveSource={addDirectorySource} />
 
       <section aria-labelledby="paste-heading" className="rounded-3xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-6">
         <div className="mb-4">

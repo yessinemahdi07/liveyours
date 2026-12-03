@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  CYBERSECURITY_SPECIALTIES,
+  GLOBAL_OPPORTUNITY_SOURCES,
+  filterOpportunitySources,
+  filterOpportunitiesBySpecialty,
+  getOpportunitySourceCycle,
+  normalizeCountryName,
+  toRegistryPayload,
+} from "./global-opportunity-sources.ts";
+
+test("global source directory covers career, academic, and government programmes", () => {
+  assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "euraxess"));
+  assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "eiffel-2027"));
+  assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "mext-2027"));
+  assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "daad-kospie"));
+  assert.ok(GLOBAL_OPPORTUNITY_SOURCES.every((source) => source.url.startsWith("https://")));
+  assert.equal(new Set(GLOBAL_OPPORTUNITY_SOURCES.map((source) => source.id)).size, GLOBAL_OPPORTUNITY_SOURCES.length);
+});
+
+test("specialty directory spans defensive, offensive, governance, and emerging areas", () => {
+  const ids = new Set<string>(CYBERSECURITY_SPECIALTIES.map((specialty) => specialty.id));
+  for (const id of ["soc-ir", "dfir", "grc", "vulnerability", "appsec", "cloud", "threat-intel", "ot-ics", "ai-security", "research"]) {
+    assert.ok(ids.has(id), `missing specialty ${id}`);
+  }
+});
+
+test("source filtering matches specialty, category, and free-text query", () => {
+  assert.ok(filterOpportunitySources(GLOBAL_OPPORTUNITY_SOURCES, { category: "government", specialty: "all", query: "Japan" })
+    .some((source) => source.id === "mext-2027"));
+  assert.ok(filterOpportunitySources(GLOBAL_OPPORTUNITY_SOURCES, { category: "all", specialty: "dfir", query: "" })
+    .some((source) => source.id === "interpol-careers"));
+});
+
+test("opportunity specialty filter preserves all by default and uses explicit terms when selected", () => {
+  const records = [
+    { id: 1, title: "Security Operations Analyst", description: null, field: null, requirements: null },
+    { id: 2, title: "Digital Forensics PhD", description: "Incident response research", field: "forensic analysis", requirements: null },
+  ];
+  assert.equal(filterOpportunitiesBySpecialty(records, "all").length, 2);
+  assert.deepEqual(filterOpportunitiesBySpecialty(records, "dfir").map((record) => record.id), [2]);
+});
+
+test("country name normalization handles common country aliases and unknown worldwide values", () => {
+  assert.equal(normalizeCountryName("U.S.A."), "united states");
+  assert.equal(normalizeCountryName("Türkiye"), "turkey");
+  assert.equal(normalizeCountryName("Worldwide / Remote"), null);
+});
+
+test("source directory saves ordinary links as references and only labels the known RSS endpoint as a feed", () => {
+  const jobFeed = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "cybersecurity-jobs-rss");
+  const scholarship = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "mext-2027");
+  assert.ok(jobFeed && scholarship);
+  assert.equal(toRegistryPayload(jobFeed).source_type, "rss");
+  assert.equal(toRegistryPayload(jobFeed).source_url, "https://cybersecurityjobs.tech/feed.xml");
+  assert.equal(toRegistryPayload(scholarship).source_type, "manual");
+  assert.equal(toRegistryPayload(scholarship).source_url, scholarship.url);
+});
+
+test("time-limited programme labels switch to closed after their verified deadline", () => {
+  const cybersure = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "cybersure-2027");
+  assert.ok(cybersure);
+  assert.equal(getOpportunitySourceCycle(cybersure, new Date("2027-01-04T12:00:00Z")).status, "open");
+  assert.equal(getOpportunitySourceCycle(cybersure, new Date("2027-01-05T00:00:00Z")).status, "closed");
+  assert.equal(getOpportunitySourceCycle(cybersure, new Date("2027-01-05T00:00:00Z")).label, "2027 call closed · watch next intake");
+});

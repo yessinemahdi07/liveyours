@@ -78,3 +78,17 @@ test("source registry lives inside the established Opportunities page and keeps 
   assert.doesNotMatch(page, /fetch\(/);
   assert.doesNotMatch(page, /scrape/i);
 });
+
+test("worldwide explorer is integrated with canonical opportunities and the source registry", async () => {
+  const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
+  const explorer = await readFile(new URL("src/components/GlobalOpportunityExplorer.tsx", frontendRoot), "utf8");
+  assert.match(page, /<GlobalOpportunityExplorer opportunities=\{opportunities\} registeredSources=\{sources\}/);
+  assert.match(page, /api\.createOpportunitySource\(toRegistryPayload\(resource\)\)/);
+  assert.match(explorer, /world-atlas\/countries-110m\.json/);
+  assert.match(explorer, /<ZoomableGroup/);
+  assert.match(explorer, /Approved opportunities/);
+  assert.match(explorer, /Official programme references/);
+  assert.match(explorer, /Global or location not specified/);
+  assert.match(explorer, /Save reference/);
+  assert.doesNotMatch(explorer, /fetch\(/);
+});
