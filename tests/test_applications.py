@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from liveyours.applications import APPLICATION_STATUSES, validate_application_payload
+from liveyours.applications import APPLICATION_STATUSES, build_required_document_checklist, validate_application_payload
 
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 import app as live
@@ -35,8 +35,15 @@ class ApplicationValidationTests(unittest.TestCase):
 
     def test_statuses_match_application_lifecycle(self):
         self.assertEqual(APPLICATION_STATUSES, {
-            "saved", "interested", "preparing", "submitted", "interviewing", "accepted", "rejected"
+            "interested", "saved", "preparing", "ready_to_apply", "submitted", "under_review",
+            "interview", "assessment", "offer", "accepted", "rejected", "withdrawn", "expired", "archived",
         })
+
+    def test_required_document_checklist_uses_only_explicit_opportunity_requirements(self):
+        derived = build_required_document_checklist([], ["Transcript", " CV ", "transcript", None, ""])
+        self.assertEqual(derived, [{"name": "Transcript", "complete": False}, {"name": "CV", "complete": False}])
+        supplied = [{"name": "User-selected item", "complete": True}]
+        self.assertEqual(build_required_document_checklist(supplied, ["Transcript"]), supplied)
 
     def test_invalid_status_dates_urls_and_document_lists_are_rejected(self):
         invalid_payloads = (
@@ -115,6 +122,7 @@ class _ApplicationStore:
         self.opportunities = {12}
         self.applications = {}
         self.events = []
+        self.requirements = []
         self.next_application_id = 1
         self.next_event_id = 1
 
@@ -134,6 +142,8 @@ class _ApplicationCursor:
         if normalized.startswith("select id from opportunities where id"):
             if params[0] in self.store.opportunities:
                 self.one = {"id": params[0]}
+        elif normalized.startswith("select r.original_text from opportunity_requirements"):
+            self.many = [{"original_text": value} for value in self.store.requirements]
         elif normalized.startswith("insert into applications"):
             opportunity_id, status, deadline, application_url, submitted_at, notes, required_documents, contact_name, contact_email, next_action, next_action_at = params
             if any(row["opportunity_id"] == opportunity_id for row in self.store.applications.values()):
@@ -239,6 +249,17 @@ class ApplicationApiFlowTests(unittest.TestCase):
         self.assertEqual(first.status_code, 201)
         self.assertEqual(duplicate.status_code, 409)
         self.assertEqual(len(self.store.applications), 1)
+
+    def test_application_checklist_is_seeded_from_explicit_document_requirements(self):
+        self.store.requirements = ["Official transcript", "Two recommendation letters"]
+        created = self.client.post(
+            "/api/applications", headers={"Origin": "http://localhost"}, json={"opportunity_id": 12},
+        )
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json["application"]["required_documents"], [
+            {"name": "Official transcript", "complete": False},
+            {"name": "Two recommendation letters", "complete": False},
+        ])
 
     def test_invalid_event_payload_is_rejected_without_database_access(self):
         client = live.app.test_client()

@@ -15,6 +15,15 @@ test("application workspace links canonical opportunities to tracked statuses an
   assert.match(page, /api\.addApplicationEvent/);
   assert.match(page, /application_deadline/);
   assert.match(page, /required_documents/);
+  for (const lifecycleStatus of ["ready_to_apply", "under_review", "interview", "assessment", "offer", "withdrawn", "expired", "archived"]) {
+    assert.match(page, new RegExp(lifecycleStatus));
+  }
+  assert.match(page, /Create draft scaffold/);
+  assert.match(page, /Save as new version/);
+  assert.match(page, /Restore as new version/);
+  assert.match(page, /Approve saved version/);
+  assert.match(page, /verified/);
+  assert.match(page, /Download \.txt/);
   assert.match(page, /violet-/);
   assert.match(app, /path="\/applications"/);
   assert.match(layout, /Applications/);
@@ -24,5 +33,6 @@ test("application submission is only tracked as a user-entered state, never sent
   const page = await readFile(new URL("src/pages/Applications.tsx", root), "utf8");
   const api = await readFile(new URL("./api.ts", import.meta.url), "utf8");
   assert.match(page, /Mark as submitted/);
+  assert.match(page, /\["saved", "interested", "preparing", "ready_to_apply"\]\.includes\(item\.status\)/);
   assert.doesNotMatch(api, /submitApplication|fetch\(.*application_url/);
 });

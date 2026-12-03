@@ -22,7 +22,7 @@ Copy-ready [LinkedIn project description and five illustrative media screenshots
 - Continue AI chats in named threads and switch between quick, study, project, and reflection modes.
 - Build budget-first day-trip outlines, with deterministic distance and fuel estimates when AI is unavailable.
 
-Public feed discovery is on-demand and subject to explicit source registration. Feed results enter the existing candidate review workflow. Continuous polling, scheduled deadline monitoring, Telegram notifications, and Cloudflare Cron/Queues integration are not implemented yet. Application tracking and the non-login runtime privilege group are migrations 0009–0010 and must be rehearsed before deployment.
+Public feed discovery is on-demand and subject to explicit source registration. Feed results enter the existing candidate review workflow. Continuous polling, scheduled deadline monitoring, Telegram notifications, and Cloudflare Cron/Queues integration are not implemented yet. Application tracking, the non-login runtime privilege group, versioned application document drafts, and an expanded application lifecycle are migrations 0009–0012 and must be rehearsed before deployment. Document drafts are deterministic scaffolds based only on profile claims linked to evidence marked verified; no candidate information is sent to an AI provider. Drafts remain user-editable and require review.
 
 ## Product principles
 

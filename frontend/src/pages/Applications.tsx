@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
-import type { ApplicationRecord, ApplicationStatus, CanonicalOpportunity } from "../lib/contracts";
+import type { ApplicationRecord, ApplicationStatus, CanonicalOpportunity, ApplicationDocumentType, ApplicationDocumentVersion } from "../lib/contracts";
 
 const STATUS_OPTIONS: Array<{ value: ApplicationStatus; label: string }> = [
-  { value: "saved", label: "Saved" }, { value: "interested", label: "Interested" },
-  { value: "preparing", label: "Preparing" }, { value: "submitted", label: "Submitted" },
-  { value: "interviewing", label: "Interviewing" }, { value: "accepted", label: "Accepted" },
-  { value: "rejected", label: "Rejected" },
+  { value: "interested", label: "Interested" }, { value: "saved", label: "Saved" },
+  { value: "preparing", label: "Preparing" }, { value: "ready_to_apply", label: "Ready to apply" },
+  { value: "submitted", label: "Submitted" }, { value: "under_review", label: "Under review" },
+  { value: "interviewing", label: "Interviewing" }, { value: "interview", label: "Interview" },
+  { value: "assessment", label: "Assessment" }, { value: "offer", label: "Offer" },
+  { value: "accepted", label: "Accepted" }, { value: "rejected", label: "Rejected" },
+  { value: "withdrawn", label: "Withdrawn" }, { value: "expired", label: "Expired" },
+  { value: "archived", label: "Archived" },
+];
+const DOCUMENT_OPTIONS: Array<{ value: ApplicationDocumentType; label: string }> = [
+  { value: "cv", label: "CV" }, { value: "cover_letter", label: "Cover letter" },
+  { value: "motivation_letter", label: "Motivation letter" }, { value: "statement_of_purpose", label: "Statement of purpose" },
+  { value: "research_statement", label: "Research statement" }, { value: "recruiter_email", label: "Recruiter email" },
+  { value: "project_description", label: "Project description" },
 ];
 
 export default function Applications() {
@@ -193,11 +203,13 @@ function ApplicationCard({
         </label>
         <div className="flex items-end gap-2">
           {(item.application_url || item.opportunity_application_url) && <a href={item.application_url || item.opportunity_application_url || undefined} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 hover:bg-violet-50">Official application page</a>}
-          {item.status !== "submitted" && <button type="button" disabled={busy} onClick={() => void markSubmitted()} className="min-h-10 rounded-lg bg-violet-50 px-3 text-xs font-semibold text-violet-800 disabled:opacity-50">Mark as submitted</button>}
+          {["saved", "interested", "preparing", "ready_to_apply"].includes(item.status) && <button type="button" disabled={busy} onClick={() => void markSubmitted()} className="min-h-10 rounded-lg bg-violet-50 px-3 text-xs font-semibold text-violet-800 disabled:opacity-50">Mark as submitted</button>}
         </div>
       </div>
 
       {item.required_documents.length > 0 && <fieldset className="mt-4 rounded-2xl bg-[#FCFBFE] p-3"><legend className="px-1 text-xs font-semibold text-[#514B5E]">Required documents</legend><div className="space-y-2">{item.required_documents.map((document, index) => <label key={`${document.name}-${index}`} className="flex min-h-9 items-center gap-2 text-sm text-[#514B5E]"><input type="checkbox" checked={document.complete} onChange={() => void toggleDocument(index)} className="h-4 w-4 accent-violet-700" />{document.name}</label>)}</div></fieldset>}
+
+      <ApplicationDocuments applicationId={item.id} />
 
       <details className="mt-4 rounded-2xl border border-[#F0EDF4] p-3">
         <summary className="min-h-8 cursor-pointer py-1 text-sm font-semibold text-[#514B5E]">Notes, contact and next action</summary>
@@ -223,5 +235,111 @@ function ApplicationCard({
         {item.events.length > 0 && <ol className="mt-3 space-y-2">{item.events.slice(0, 5).map((entry) => <li key={entry.id} className="text-xs text-[#514B5E]"><span className="font-semibold capitalize">{entry.event_type}</span> · {entry.occurred_at ?? new Date(entry.created_at).toLocaleDateString()} · {entry.content}</li>)}</ol>}
       </div>
     </article>
+  );
+}
+
+function ApplicationDocuments({ applicationId }: { applicationId: number }) {
+  const [documents, setDocuments] = useState<ApplicationDocumentVersion[]>([]);
+  const [documentType, setDocumentType] = useState<ApplicationDocumentType>("cover_letter");
+  const [draft, setDraft] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const matching = documents.filter((document) => document.document_type === documentType).sort((a, b) => b.version - a.version);
+  const current = matching[0];
+
+  const load = async () => {
+    setLoading(true); setError("");
+    try {
+      const result = await api.getApplicationDocuments(applicationId);
+      setDocuments(result.documents);
+      setLoaded(true);
+      const latest = result.documents.filter((document) => document.document_type === documentType).sort((a, b) => b.version - a.version)[0];
+      setDraft(latest?.content ?? "");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load application documents.");
+    } finally { setLoading(false); }
+  };
+
+  const generate = async () => {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api.createApplicationDocument(applicationId, documentType);
+      setDocuments((items) => [result.document, ...items]);
+      setDraft(result.document.content);
+      setNotice("A private draft scaffold was saved. Review every line before using it.");
+      if (result.missing_information.length) setNotice(`${result.missing_information.length} item(s) still need your input. The draft contains prompts for those gaps.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create a draft."); }
+    finally { setBusy(false); }
+  };
+
+  const save = async () => {
+    if (!draft.trim()) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api.createApplicationDocument(applicationId, documentType, draft);
+      setDocuments((items) => [result.document, ...items]);
+      setDraft(result.document.content);
+      setNotice(`Saved as version ${result.document.version}.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save a document version."); }
+    finally { setBusy(false); }
+  };
+
+  const approve = async () => {
+    if (!current || draft !== current.content) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api.approveApplicationDocument(applicationId, current.id);
+      setDocuments((items) => items.map((document) => document.id === current.id ? result.document : document));
+      setNotice(`Version ${result.document.version} marked approved for your own use.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not approve this version."); }
+    finally { setBusy(false); }
+  };
+
+  const restore = async (version: ApplicationDocumentVersion) => {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const result = await api.restoreApplicationDocument(applicationId, version.id);
+      setDocuments((items) => [result.document, ...items]);
+      setDraft(result.document.content);
+      setNotice(`Restored version ${version.version} as new version ${result.document.version}.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not restore this version."); }
+    finally { setBusy(false); }
+  };
+
+  const download = () => {
+    if (!draft) return;
+    const file = new Blob([draft], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement("a");
+    link.href = url; link.download = `liveyours-${documentType}-application-${applicationId}.txt`;
+    link.click(); URL.revokeObjectURL(url);
+  };
+
+  return (
+    <details className="mt-4 rounded-2xl border border-[#EEEAF3] bg-[#FCFBFE] p-3" onToggle={(event) => { if (event.currentTarget.open && !loaded && !loading) void load(); }}>
+      <summary className="min-h-9 cursor-pointer py-1 text-sm font-semibold text-violet-800">Application documents {documents.length > 0 && <span className="ml-1 text-xs font-normal text-[#777181]">{documents.length} saved version(s)</span>}</summary>
+      <div className="mt-3 space-y-3">
+        <p className="text-xs leading-5 text-[#777181]">Draft scaffolds use only profile claims linked to evidence marked verified. No profile text is sent to an AI provider. Review and edit before approval; approval does not submit an application.</p>
+        {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-800">{error}</p>}
+        {notice && <p role="status" className="rounded-lg bg-violet-50 p-2 text-xs text-violet-900">{notice}</p>}
+        <label htmlFor={`application-document-type-${applicationId}`} className="block text-xs font-semibold text-[#514B5E]">Document type
+          <select id={`application-document-type-${applicationId}`} name={`application-document-type-${applicationId}`} value={documentType} onChange={(event) => { const next = event.target.value as ApplicationDocumentType; setDocumentType(next); const latest = documents.filter((doc) => doc.document_type === next).sort((a, b) => b.version - a.version)[0]; setDraft(latest?.content ?? ""); }} className="mt-1 min-h-10 w-full rounded-lg border border-[#DCD5E7] bg-white px-3 text-sm">
+            {DOCUMENT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy || loading} onClick={() => void generate()} className="min-h-10 rounded-lg bg-[#7C3AED] px-3 text-xs font-semibold text-white disabled:opacity-50">{busy ? "Saving…" : "Create draft scaffold"}</button>
+          <button type="button" disabled={busy || !draft.trim()} onClick={() => void save()} className="min-h-10 rounded-lg border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E] disabled:opacity-50">Save as new version</button>
+          <button type="button" disabled={!draft.trim()} onClick={download} className="min-h-10 rounded-lg border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E] disabled:opacity-50">Download .txt</button>
+          <button type="button" disabled={busy || !current || current.approval_status === "approved" || draft !== current.content} onClick={() => void approve()} className="min-h-10 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-semibold text-violet-800 disabled:opacity-50">Approve saved version</button>
+        </div>
+        {loading ? <p role="status" className="text-xs text-[#777181]">Loading saved versions…</p> : null}
+        {loaded && matching.length > 0 && <div className="space-y-2" aria-label="Saved document versions">{matching.map((version) => <div key={version.id} className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => setDraft(version.content)} className={`min-h-9 rounded-lg border px-2 text-xs ${current?.id === version.id ? "border-violet-300 bg-violet-50 text-violet-800" : "border-[#DCD5E7] bg-white text-[#514B5E]"}`}>v{version.version}{version.approval_status === "approved" ? " · approved" : ""}</button>{version.id !== current?.id && <button type="button" disabled={busy} onClick={() => void restore(version)} className="min-h-9 rounded-lg border border-[#DCD5E7] bg-white px-2 text-xs font-semibold text-[#514B5E] disabled:opacity-50">Restore as new version</button>}</div>)}</div>}
+        <label htmlFor={`application-document-draft-${applicationId}`} className="block text-xs font-semibold text-[#514B5E]">Editable draft<textarea id={`application-document-draft-${applicationId}`} name={`application-document-draft-${applicationId}`} maxLength={50_000} rows={12} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Create a draft scaffold or write your own text. Saving creates an immutable new version." className="mt-1 w-full rounded-xl border border-[#DCD5E7] bg-white p-3 font-mono text-xs font-normal leading-5 text-[#393443]" /></label>
+      </div>
+    </details>
   );
 }

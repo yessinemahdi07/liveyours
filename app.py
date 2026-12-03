@@ -47,7 +47,17 @@ from liveyours.candidate_intelligence import (
     validate_profile,
     validate_requirements,
 )
-from liveyours.applications import validate_application_event, validate_application_payload
+from liveyours.applications import (
+    build_required_document_checklist,
+    validate_application_event,
+    validate_application_payload,
+)
+from liveyours.application_documents import (
+    MAX_DOCUMENT_CHARS,
+    MAX_DOCUMENT_VERSIONS,
+    build_application_document,
+    validate_document_request,
+)
 from liveyours.login_throttle import LoginAttemptLimiter, settings_from_environment
 from liveyours.env_check import session_secret_is_adequate
 
@@ -1708,6 +1718,18 @@ def create_application():
                 cur.execute("SELECT id FROM opportunities WHERE id = %s", (application["opportunity_id"],))
                 if not cur.fetchone():
                     return jsonify({"error": "Opportunity not found."}), 404
+                if not application["required_documents"]:
+                    cur.execute(
+                        """SELECT r.original_text FROM opportunity_requirements r
+                           JOIN opportunities o ON o.id = r.opportunity_id
+                             AND o.opportunity_version = r.opportunity_version
+                           WHERE r.opportunity_id = %s AND r.requirement_type = 'required_document'
+                           ORDER BY r.id LIMIT 40""",
+                        (application["opportunity_id"],),
+                    )
+                    application["required_documents"] = build_required_document_checklist(
+                        [], [row["original_text"] for row in cur.fetchall()]
+                    )
                 cur.execute(
                     """INSERT INTO applications
                            (opportunity_id, status, application_deadline, application_url, submitted_at, notes,
@@ -1802,6 +1824,165 @@ def application_events(application_id):
         return jsonify({"events": events})
     except Exception:
         return jsonify({"error": "Application history is temporarily unavailable."}), 503
+
+
+@app.route('/api/applications/<int:application_id>/documents', methods=['GET', 'POST'])
+def application_documents(application_id):
+    if request.method == "POST":
+        try:
+            document_request = validate_document_request(request.get_json(silent=True))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                if request.method == "GET":
+                    cur.execute("SELECT id FROM applications WHERE id = %s", (application_id,))
+                    if not cur.fetchone():
+                        return jsonify({"error": "Application not found."}), 404
+                    cur.execute(
+                        """SELECT id, application_id, document_type, version, content,
+                                  profile_version_id, opportunity_version, source_facts,
+                                  approval_status, approved_at, created_at
+                           FROM application_documents WHERE application_id = %s
+                           ORDER BY document_type, version DESC LIMIT %s""",
+                        (application_id, MAX_DOCUMENT_VERSIONS * 7),
+                    )
+                    documents = [dict(row) for row in cur.fetchall()]
+                    return jsonify({"documents": documents})
+
+                # Serialize version allocation per application and keep its source
+                # snapshots consistent with the version being drafted.
+                cur.execute(
+                    """SELECT a.id, o.title, o.organization, o.country, o.level, o.field,
+                              o.description, o.opportunity_version
+                       FROM applications a JOIN opportunities o ON o.id = a.opportunity_id
+                       WHERE a.id = %s FOR UPDATE OF a""",
+                    (application_id,),
+                )
+                opportunity = cur.fetchone()
+                if not opportunity:
+                    return jsonify({"error": "Application not found."}), 404
+                cur.execute(
+                    """SELECT id, profile_version, profile_data
+                       FROM candidate_profile_versions ORDER BY profile_version DESC LIMIT 1"""
+                )
+                profile_row = cur.fetchone()
+                profile = profile_row.get("profile_data") if profile_row else {}
+                if not isinstance(profile, dict):
+                    profile = {}
+
+                if document_request["content"] is None:
+                    draft = build_application_document(
+                        document_request["document_type"], dict(opportunity), profile
+                    )
+                    content = draft["content"]
+                    source_facts = draft["source_facts"]
+                    missing_information = draft["missing_information"]
+                else:
+                    content = document_request["content"][:MAX_DOCUMENT_CHARS]
+                    source_facts = {"generation_mode": "user_edited", "source_facts": []}
+                    missing_information = []
+                    cur.execute(
+                        """SELECT source_facts FROM application_documents
+                           WHERE application_id = %s AND document_type = %s
+                           ORDER BY version DESC LIMIT 1""",
+                        (application_id, document_request["document_type"]),
+                    )
+                    prior = cur.fetchone()
+                    if prior and isinstance(prior.get("source_facts"), dict):
+                        source_facts = prior["source_facts"]
+
+                cur.execute(
+                    """SELECT COALESCE(MAX(version), 0) + 1 AS next_version
+                       FROM application_documents WHERE application_id = %s AND document_type = %s""",
+                    (application_id, document_request["document_type"]),
+                )
+                version = cur.fetchone()["next_version"]
+                if version > MAX_DOCUMENT_VERSIONS:
+                    return jsonify({"error": "This document reached its version limit."}), 409
+                cur.execute(
+                    """INSERT INTO application_documents
+                           (application_id, document_type, version, content, profile_version_id,
+                            opportunity_version, source_facts)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+                       RETURNING id, application_id, document_type, version, content,
+                                 profile_version_id, opportunity_version, source_facts,
+                                 approval_status, approved_at, created_at""",
+                    (application_id, document_request["document_type"], version, content,
+                     profile_row["id"] if profile_row else None, opportunity["opportunity_version"],
+                     json.dumps(source_facts)),
+                )
+                created = dict(cur.fetchone())
+        return jsonify({"document": created, "missing_information": missing_information}), 201
+    except Exception:
+        return jsonify({"error": "Application documents are temporarily unavailable."}), 503
+
+
+@app.route('/api/applications/<int:application_id>/documents/<int:document_id>/approve', methods=['POST'])
+def approve_application_document(application_id, document_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE application_documents SET approval_status = 'approved',
+                              approved_at = COALESCE(approved_at, CURRENT_TIMESTAMP)
+                       WHERE id = %s AND application_id = %s
+                       RETURNING id, application_id, document_type, version, content,
+                                 profile_version_id, opportunity_version, source_facts,
+                                 approval_status, approved_at, created_at""",
+                    (document_id, application_id),
+                )
+                document = cur.fetchone()
+                if not document:
+                    return jsonify({"error": "Document version not found."}), 404
+        return jsonify({"document": dict(document)})
+    except Exception:
+        return jsonify({"error": "The document could not be approved."}), 503
+
+
+@app.route('/api/applications/<int:application_id>/documents/<int:document_id>/restore', methods=['POST'])
+def restore_application_document(application_id, document_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT id FROM applications WHERE id = %s FOR UPDATE", (application_id,))
+                if not cur.fetchone():
+                    return jsonify({"error": "Application not found."}), 404
+                cur.execute(
+                    """SELECT document_type, version, content, profile_version_id,
+                              opportunity_version, source_facts
+                       FROM application_documents WHERE id = %s AND application_id = %s""",
+                    (document_id, application_id),
+                )
+                source = cur.fetchone()
+                if not source:
+                    return jsonify({"error": "Document version not found."}), 404
+                cur.execute(
+                    """SELECT COALESCE(MAX(version), 0) + 1 AS next_version
+                       FROM application_documents WHERE application_id = %s AND document_type = %s""",
+                    (application_id, source["document_type"]),
+                )
+                next_version = cur.fetchone()["next_version"]
+                if next_version > MAX_DOCUMENT_VERSIONS:
+                    return jsonify({"error": "This document reached its version limit."}), 409
+                source_facts = source.get("source_facts") if isinstance(source.get("source_facts"), dict) else {}
+                source_facts = {**source_facts, "restored_from_version": source["version"]}
+                cur.execute(
+                    """INSERT INTO application_documents
+                           (application_id, document_type, version, content, profile_version_id,
+                            opportunity_version, source_facts)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+                       RETURNING id, application_id, document_type, version, content,
+                                 profile_version_id, opportunity_version, source_facts,
+                                 approval_status, approved_at, created_at""",
+                    (application_id, source["document_type"], next_version, source["content"],
+                     source["profile_version_id"], source["opportunity_version"], json.dumps(source_facts)),
+                )
+                restored = dict(cur.fetchone())
+        return jsonify({"document": restored}), 201
+    except Exception:
+        return jsonify({"error": "The document version could not be restored."}), 503
 
 
 @app.route('/api/opportunities', methods=['GET'])

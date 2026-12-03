@@ -271,7 +271,22 @@ export interface CanonicalOpportunity {
   opportunity_version?: number;
 }
 
-export type ApplicationStatus = "saved" | "interested" | "preparing" | "submitted" | "interviewing" | "accepted" | "rejected";
+export type ApplicationStatus = "saved" | "interested" | "preparing" | "ready_to_apply" | "submitted" | "under_review" | "interviewing" | "interview" | "assessment" | "offer" | "accepted" | "rejected" | "withdrawn" | "expired" | "archived";
+export type ApplicationDocumentType = "cv" | "cover_letter" | "motivation_letter" | "statement_of_purpose" | "research_statement" | "recruiter_email" | "project_description";
+
+export interface ApplicationDocumentVersion {
+  id: number;
+  application_id: number;
+  document_type: ApplicationDocumentType;
+  version: number;
+  content: string;
+  profile_version_id: number | null;
+  opportunity_version: number;
+  source_facts: Record<string, unknown>;
+  approval_status: "draft" | "approved";
+  approved_at: string | null;
+  created_at: string;
+}
 
 export interface ApplicationEvent {
   id: number;

@@ -8,7 +8,8 @@ from urllib.parse import urlsplit
 
 
 APPLICATION_STATUSES = frozenset({
-    "saved", "interested", "preparing", "submitted", "interviewing", "accepted", "rejected",
+    "saved", "interested", "preparing", "ready_to_apply", "submitted", "under_review",
+    "interview", "assessment", "offer", "accepted", "rejected", "withdrawn", "expired", "archived",
 })
 APPLICATION_FIELDS = frozenset({
     "status", "application_deadline", "application_url", "submitted_at", "notes",
@@ -116,3 +117,22 @@ def validate_application_event(payload: object) -> dict:
         "content": content.strip(),
         "occurred_at": _date_value(payload.get("occurred_at"), "Event date"),
     }
+
+
+def build_required_document_checklist(existing: list[dict], opportunity_requirements: list[object]) -> list[dict]:
+    """Use explicit opportunity document requirements only when the user gave none."""
+    if existing:
+        return existing[:40]
+    result = []
+    seen = set()
+    for value in opportunity_requirements:
+        if not isinstance(value, str):
+            continue
+        name = " ".join(value.split())
+        key = name.casefold()
+        if name and len(name) <= 200 and key not in seen:
+            result.append({"name": name, "complete": False})
+            seen.add(key)
+        if len(result) == 40:
+            break
+    return result

@@ -318,7 +318,7 @@ class OpportunitySourceMigrationTests(unittest.TestCase):
         pending = build_migration_plan(files, applied, history_exists=True)
         self.assertEqual([path.name for path in pending], [
             "0008_opportunity_source_registry.sql", "0009_applications.sql",
-            "0010_runtime_role.sql",
+            "0010_runtime_role.sql", "0011_application_documents.sql", "0012_application_lifecycle.sql",
         ])
 
     def test_runtime_role_migration_is_non_login_and_keeps_migration_schema_private(self):
@@ -333,6 +333,16 @@ class OpportunitySourceMigrationTests(unittest.TestCase):
         self.assertIn("to liveyours_runtime using (true) with check (true)", sql)
         self.assertNotIn("grant all on schema liveyours_private", sql)
         self.assertNotIn("password", sql)
+
+    def test_application_lifecycle_migration_adds_statuses_without_rewriting_records(self):
+        path = Path(__file__).resolve().parents[1] / "migrations" / "0012_application_lifecycle.sql"
+        sql = path.read_text(encoding="utf-8").lower()
+        self.assertIn("alter table applications", sql)
+        for status in ("ready_to_apply", "under_review", "interview", "assessment", "offer", "withdrawn", "expired", "archived"):
+            with self.subTest(status=status):
+                self.assertIn(f"'{status}'", sql)
+        self.assertNotIn("update applications", sql)
+        self.assertNotIn("delete from applications", sql)
 
 
 if __name__ == "__main__":

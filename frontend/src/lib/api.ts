@@ -6,7 +6,7 @@ import type {
   OpportunityIngestionResponse, OpportunityExtractedData, CanonicalOpportunity,
   CandidateProfile, CandidateProfileResponse, OpportunityRequirement, ReadinessAssessment, RoadmapAction,
   RegisteredOpportunitySource, OpportunitySourceRun,
-  ApplicationEvent, ApplicationRecord, ApplicationStatus,
+  ApplicationEvent, ApplicationRecord, ApplicationStatus, ApplicationDocumentVersion, ApplicationDocumentType,
 } from "./contracts";
 import { OPPORTUNITY_CATEGORIES } from "./opportunities";
 
@@ -233,6 +233,29 @@ export const api = {
     requestObject<{ event: ApplicationEvent }>(`/api/applications/${id}/events`,
       (value): value is { event: ApplicationEvent } => isRecord(value) && isApplicationEvent(value.event),
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(event) }),
+  getApplicationDocuments: (id: number) => requestObject<{ documents: ApplicationDocumentVersion[] }>(
+    `/api/applications/${id}/documents`, (value): value is { documents: ApplicationDocumentVersion[] } =>
+      isRecord(value) && Array.isArray(value.documents) && value.documents.every(isApplicationDocumentVersion),
+  ),
+  createApplicationDocument: (id: number, document_type: ApplicationDocumentType, content?: string) =>
+    requestObject<{ document: ApplicationDocumentVersion; missing_information: string[] }>(
+      `/api/applications/${id}/documents`, (value): value is { document: ApplicationDocumentVersion; missing_information: string[] } =>
+        isRecord(value) && isApplicationDocumentVersion(value.document)
+        && Array.isArray(value.missing_information) && value.missing_information.every(isText),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document_type, ...(content === undefined ? {} : { content }) }) },
+    ),
+  approveApplicationDocument: (applicationId: number, documentId: number) =>
+    requestObject<{ document: ApplicationDocumentVersion }>(
+      `/api/applications/${applicationId}/documents/${documentId}/approve`,
+      (value): value is { document: ApplicationDocumentVersion } => isRecord(value) && isApplicationDocumentVersion(value.document),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+    ),
+  restoreApplicationDocument: (applicationId: number, documentId: number) =>
+    requestObject<{ document: ApplicationDocumentVersion }>(
+      `/api/applications/${applicationId}/documents/${documentId}/restore`,
+      (value): value is { document: ApplicationDocumentVersion } => isRecord(value) && isApplicationDocumentVersion(value.document),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+    ),
   getCandidateProfile: () => requestObject<CandidateProfileResponse>("/api/candidate/profile", isCandidateProfileResponse),
   saveCandidateProfile: (profile: CandidateProfile) => requestObject<CandidateProfileResponse>("/api/candidate/profile", isCandidateProfileResponse, {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile }),
@@ -258,7 +281,7 @@ function isApplicationEvent(value: unknown): value is ApplicationEvent {
 
 function isApplicationRecord(value: unknown): value is ApplicationRecord {
   return isRecord(value) && isNumber(value.id) && isNumber(value.opportunity_id)
-    && ["saved", "interested", "preparing", "submitted", "interviewing", "accepted", "rejected"].includes(String(value.status))
+    && ["saved", "interested", "preparing", "ready_to_apply", "submitted", "under_review", "interviewing", "interview", "assessment", "offer", "accepted", "rejected", "withdrawn", "expired", "archived"].includes(String(value.status))
     && isNullableText(value.application_deadline) && isNullableText(value.application_url)
     && isNullableText(value.submitted_at) && isText(value.notes)
     && Array.isArray(value.required_documents) && value.required_documents.every((item) => isRecord(item) && isText(item.name) && typeof item.complete === "boolean")
@@ -272,6 +295,15 @@ function isApplicationRecord(value: unknown): value is ApplicationRecord {
 
 function isApplicationResponse(value: unknown): value is { application: ApplicationRecord } {
   return isRecord(value) && isApplicationRecord(value.application);
+}
+
+function isApplicationDocumentVersion(value: unknown): value is ApplicationDocumentVersion {
+  return isRecord(value) && isNumber(value.id) && isNumber(value.application_id)
+    && isText(value.document_type) && isNumber(value.version) && isText(value.content)
+    && (value.profile_version_id === null || isNumber(value.profile_version_id))
+    && isNumber(value.opportunity_version) && isRecord(value.source_facts)
+    && (value.approval_status === "draft" || value.approval_status === "approved")
+    && isNullableText(value.approved_at) && isText(value.created_at);
 }
 
 function isCandidateProfileResponse(value: unknown): value is CandidateProfileResponse {
