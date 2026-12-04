@@ -33,6 +33,24 @@ test("official scholarship directory includes NPU and Türkiye government routes
   assert.ok(turkiye.destinationCountries?.includes("Türkiye"));
 });
 
+test("South African scholarship references reflect Tunisian eligibility and closed calls", () => {
+  const sources = new Map(GLOBAL_OPPORTUNITY_SOURCES.map((source) => [source.id, source]));
+  const mandelaRhodes = sources.get("mandela-rhodes-2028");
+  const nrf = sources.get("south-africa-nrf-postgraduate");
+  const mastercard = sources.get("uct-mastercard-scholars");
+  assert.ok(mandelaRhodes && nrf && mastercard);
+  assert.equal(mandelaRhodes.deadline, "2027-04-14");
+  assert.match(mandelaRhodes.eligibilityNote, /citizenship of an African country/i);
+  assert.match(mandelaRhodes.eligibilityNote, /19.{0,2}29/i);
+  assert.equal(nrf.deadline, "2026-09-04");
+  assert.match(nrf.eligibilityNote, /As a Tunisian, you may apply/i);
+  assert.match(nrf.eligibilityNote, /65%/);
+  assert.equal(mastercard.deadline, "2026-10-31");
+  assert.match(mastercard.eligibilityNote, /Tunisian citizenship meets the African-country nationality criterion/i);
+  assert.match(mastercard.eligibilityNote, /coursework master/i);
+  assert.ok([mandelaRhodes, nrf, mastercard].every((source) => !source.feedUrl));
+});
+
 test("expanded worldwide directory includes verified early-career, scholarship, and cybersecurity sources", () => {
   const ids = new Set(GLOBAL_OPPORTUNITY_SOURCES.map((source) => source.id));
   for (const id of [
