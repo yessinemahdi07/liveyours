@@ -95,6 +95,42 @@ test("graduate and early-career directory includes major technology, automotive,
   }), "employer career portals are references, not assumed feeds");
 });
 
+test("curated regional opportunities include verified Europe and Asia routes with fit caveats", () => {
+  const sources = new Map(GLOBAL_OPPORTUNITY_SOURCES.map((source) => [source.id, source]));
+  const expectedIds = [
+    "austria-grants-at", "ait-cybersecurity-careers", "ista-funded-phd-2027",
+    "france-travail-it-jobs", "france-excellence-eiffel-2027", "daad-tunisia-scholarship-germany",
+    "make-it-in-germany-tech-jobs", "italy-invest-your-talent", "polimi-it-phd-scholarships",
+    "switzerland-young-professionals-tunisia", "eth-zisc-information-security-phd", "swiss-jobs-cybersecurity",
+    "luxembourg-university-cybersecurity-careers", "luxembourg-guillaume-dupaix-masters",
+    "china-government-scholarship-tunisia", "singapore-astar-graduate-research", "malaysia-mtcp-scholarship",
+    "malaysia-mis-scholarship", "philippines-public-jobs-cybersecurity", "philippines-ched-scholarships",
+    "seoul-gks-university-list", "taiwan-moe-scholarship", "taiwanjobs-cybersecurity",
+    "hong-kong-phd-fellowship-2027", "hong-kong-cybersecurity-careers",
+    "oxford-clarendon-graduate-scholarships", "oxford-cyber-ai-research-careers",
+    "oxford-research-vacancies", "uk-government-cybersecurity-jobs", "stanford-cs-funded-phd",
+  ];
+  for (const id of expectedIds) assert.ok(sources.has(id), `missing regional source ${id}`);
+
+  for (const id of expectedIds) {
+    const source = sources.get(id)!;
+    assert.equal(source.feedUrl, undefined, `${id} is a curated reference, not an assumed safe feed`);
+    assert.ok(source.url.startsWith("https://"));
+    assert.ok(source.destinationCountries?.length, `${id} must map to destination countries`);
+  }
+
+  assert.match(sources.get("switzerland-young-professionals-tunisia")!.eligibilityNote, /Tunisia|Tunisian/i);
+  assert.match(sources.get("france-excellence-eiffel-2027")!.eligibilityNote, /tuition/i);
+  assert.match(sources.get("italy-invest-your-talent")!.eligibilityNote, /partial|travel|degree/i);
+  assert.match(sources.get("malaysia-mtcp-scholarship")!.eligibilityNote, /Tunisia|Tunisian/i);
+  assert.match(sources.get("malaysia-mis-scholarship")!.eligibilityNote, /partial|Tunisia|Tunisian/i);
+  assert.match(sources.get("hong-kong-phd-fellowship-2027")!.eligibilityNote, /1 Dec|closed|passed/i);
+  assert.match(sources.get("taiwan-moe-scholarship")!.eligibilityNote, /partial|tuition|living/i);
+  assert.ok(sources.get("ista-funded-phd-2027")!.deadline);
+  assert.match(sources.get("stanford-cs-funded-phd")!.eligibilityNote, /Master's students/i);
+  assert.match(sources.get("oxford-clarendon-graduate-scholarships")!.eligibilityNote, /nationalities/i);
+});
+
 test("curated source batches stay within the API limit and cover each source once", () => {
   const sources = Array.from({ length: 117 }, (_, index) => ({ id: index }));
   const batches = chunkCuratedOpportunitySources(sources, 50);
