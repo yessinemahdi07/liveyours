@@ -109,6 +109,14 @@ test("curated regional opportunities include verified Europe and Asia routes wit
     "hong-kong-phd-fellowship-2027", "hong-kong-cybersecurity-careers",
     "oxford-clarendon-graduate-scholarships", "oxford-cyber-ai-research-careers",
     "oxford-research-vacancies", "uk-government-cybersecurity-jobs", "stanford-cs-funded-phd",
+    "cybersure-2027", "australia-research-training-program", "ireland-goi-international-scholarship",
+    "liu-cybersecurity-privacy-phd-2027", "kth-cryptographic-protocols-phd-2027",
+    "uia-cybersecurity-management-phd-2027", "sweden-kth-vacancies", "sweden-linkoping-vacancies",
+    "sweden-ericsson-early-career", "sweden-saab-student-graduate", "sweden-platsbanken-tech-jobs",
+    "norway-ntnu-cybersecurity-careers", "norway-jobbnorge-vacancies", "norway-telenor-trainee",
+    "norway-kongsberg-careers", "finland-workinfinland-jobs", "finland-nokia-students-graduates",
+    "finland-aalto-doctoral-vacancies", "finland-helsinki-cyber-research", "denmark-workindenmark-jobs",
+    "denmark-dtu-digital-security", "denmark-dtu-vacancies", "denmark-systematic-students-graduates",
   ];
   for (const id of expectedIds) assert.ok(sources.has(id), `missing regional source ${id}`);
 
@@ -129,6 +137,16 @@ test("curated regional opportunities include verified Europe and Asia routes wit
   assert.ok(sources.get("ista-funded-phd-2027")!.deadline);
   assert.match(sources.get("stanford-cs-funded-phd")!.eligibilityNote, /Master's students/i);
   assert.match(sources.get("oxford-clarendon-graduate-scholarships")!.eligibilityNote, /nationalities/i);
+  assert.match(sources.get("cybersure-2027")!.eligibilityNote, /non-EU|degree documents/i);
+  assert.match(sources.get("cybersure-2027")!.cycleLabel, /4 January 2027/i);
+  assert.match(sources.get("ireland-goi-international-scholarship")!.eligibilityNote, /partial/i);
+  assert.equal(sources.get("liu-cybersecurity-privacy-phd-2027")!.deadline, "2027-01-06");
+  assert.equal(sources.get("kth-cryptographic-protocols-phd-2027")!.deadline, "2027-01-29");
+  assert.equal(sources.get("uia-cybersecurity-management-phd-2027")!.deadline, "2027-01-20");
+  assert.match(sources.get("norway-telenor-trainee")!.eligibilityNote, /Schengen|Scandinavian/i);
+  assert.match(sources.get("denmark-systematic-students-graduates")!.eligibilityNote, /7 years|EU|NATO/i);
+  assert.match(sources.get("finland-aalto-doctoral-vacancies")!.eligibilityNote, /funding|funded/i);
+  assert.match(sources.get("denmark-dtu-digital-security")!.eligibilityNote, /no.*vacanc|check.*vacanc/i);
 });
 
 test("curated source batches stay within the API limit and cover each source once", () => {
