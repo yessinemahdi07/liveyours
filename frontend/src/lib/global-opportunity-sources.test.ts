@@ -5,6 +5,7 @@ import {
   GLOBAL_OPPORTUNITY_SOURCES,
   filterOpportunitySources,
   filterOpportunitiesBySpecialty,
+  chunkCuratedOpportunitySources,
   findUnregisteredOpportunitySources,
   getOpportunitySourceCycle,
   normalizeCountryName,
@@ -57,6 +58,48 @@ test("expanded worldwide directory includes verified early-career, scholarship, 
   assert.equal(getOpportunitySourceCycle(mbzuai, new Date("2026-12-03T00:00:00Z")).status, "open");
   assert.equal(getOpportunitySourceCycle(squ, new Date("2026-12-03T00:00:00Z")).status, "open");
   assert.ok(GLOBAL_OPPORTUNITY_SOURCES.every((source) => source.url.startsWith("https://")));
+});
+
+test("graduate and early-career directory includes major technology, automotive, and bank employers", () => {
+  const ids = new Set(GLOBAL_OPPORTUNITY_SOURCES.map((source) => source.id));
+  for (const id of [
+    "bmw-acceleration-graduates", "bmw-fastlane-cyber-masters", "mercedes-inspire-graduates",
+    "siemens-trainee-it-germany", "airbus-global-graduate", "thales-young-techies-portugal",
+    "bosch-graduate-pathways", "cisco-entry-level", "deutsche-bank-tech-graduate-bucharest",
+    "ing-tech-international-talent", "bank-of-america-cyber-analyst-program", "hsbc-students-graduates",
+    "jpmorgan-students-graduates", "hsbc-2027-xian-engineering-graduate",
+  ]) assert.ok(ids.has(id), `missing major-employer early-career source ${id}`);
+
+  const bmw = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "bmw-acceleration-graduates");
+  const mercedes = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "mercedes-inspire-graduates");
+  const siemens = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "siemens-trainee-it-germany");
+  const banks = GLOBAL_OPPORTUNITY_SOURCES.filter((source) => source.id.includes("bank-") || source.id.includes("jpmorgan") || source.id.includes("hsbc") || source.id.includes("ing-tech"));
+  assert.ok(bmw?.eligibilityNote.includes("German"), "BMW language/location constraints should be visible");
+  assert.ok(mercedes?.eligibilityNote.includes("Master"), "Mercedes graduate qualification should be visible");
+  assert.ok(siemens?.eligibilityNote.includes("international"), "Siemens international applicant guidance should be visible");
+  const hsbcRole = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "hsbc-2027-xian-engineering-graduate");
+  assert.ok(hsbcRole);
+  assert.equal(hsbcRole.deadline, "2026-12-31");
+  assert.match(hsbcRole.eligibilityNote, /without HSBC visa sponsorship/);
+  assert.ok(banks.length >= 5, "include several real bank early-career portals");
+  assert.ok([
+    "bmw-acceleration-graduates", "bmw-fastlane-cyber-masters", "mercedes-inspire-graduates",
+    "siemens-trainee-it-germany", "airbus-global-graduate", "thales-young-techies-portugal",
+    "bosch-graduate-pathways", "cisco-entry-level", "deutsche-bank-tech-graduate-bucharest",
+    "ing-tech-international-talent", "bank-of-america-cyber-analyst-program", "hsbc-students-graduates",
+    "jpmorgan-students-graduates", "citi-technology-analyst-graduates", "barclays-technology-graduates",
+    "goldman-sachs-early-careers-engineering",
+  ].every((id) => {
+    const source = GLOBAL_OPPORTUNITY_SOURCES.find((item) => item.id === id);
+    return source && !source.feedUrl;
+  }), "employer career portals are references, not assumed feeds");
+});
+
+test("curated source batches stay within the API limit and cover each source once", () => {
+  const sources = Array.from({ length: 117 }, (_, index) => ({ id: index }));
+  const batches = chunkCuratedOpportunitySources(sources, 50);
+  assert.deepEqual(batches.map((batch) => batch.length), [50, 50, 17]);
+  assert.deepEqual(batches.flat(), sources);
 });
 
 test("specialty directory spans defensive, offensive, governance, and emerging areas", () => {

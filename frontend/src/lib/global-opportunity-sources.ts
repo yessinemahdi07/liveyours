@@ -305,6 +305,74 @@ export const GLOBAL_OPPORTUNITY_SOURCES: GlobalOpportunitySource[] = [
     id: "oman-ministry-universities-guide", name: "Oman Ministry of Education — Universities and Specialties Guide", url: "https://home.moe.gov.om/en/universities", region: "Oman", group: "government", sourceCategory: "other", opportunityCategories: ["masters", "phd", "internships", "work"], specialties: ["security-engineering", "network", "dfir", "research", "all"], destinationCountries: ["Oman"],
     description: "Official directory of Omani universities, colleges and specialties. Use it to discover institutions offering cybersecurity, computer security, forensics and related computing programmes.", cycle: "check", cycleLabel: "Institution directory · check each institution's current call", eligibilityNote: "The directory is not an application portal. Admission, scholarship, international-student and work-authorization terms are set by each institution or employer.",
   },
+  {
+    id: "bmw-acceleration-graduates", name: "BMW Group — AcceleratiON Graduate Programme", url: "https://www.bmwgroup.jobs/de/en/students/entry-programmes/acceleration.html", region: "Germany; country-specific programmes elsewhere", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["cloud", "network", "appsec", "security-engineering", "all"],
+    description: "Structured graduate/trainee route with IT and engineering tracks at BMW Group. The German programme page currently asks applicants to register for a vacancy alert; monitor the official job finder for the next intake.", cycle: "check", cycleLabel: "No current German vacancy shown · monitor next intake", eligibilityNote: "BMW's German programme lists a relevant degree, at least six months' relevant experience, no more than two to three years' experience, four months abroad, and fluent German and English. Given your stated B2 English/French, this German route is a stretch until you build German; country programmes differ.",
+  },
+  {
+    id: "bmw-fastlane-cyber-masters", name: "BMW Group — Fastlane Master's Scholarship Programme", url: "https://www.bmwgroup.jobs/de/en/students/entry-programmes/masters-programme.html", region: "Germany; students in a Master's programme", group: "academic", sourceCategory: "employer", opportunityCategories: ["masters", "scholarships", "internships"], specialties: ["cloud", "appsec", "network", "security-engineering", "ai-security", "all"], destinationCountries: ["Germany"],
+    description: "BMW scholarship and practical-placement programme covering technical fields including cybersecurity/DevOps. The stipend supports the final three semesters plus placements and a Master's thesis; this is not general funding to study any Master's abroad.", cycle: "annual", cycleLabel: "Fixed application windows: May and November; next window is May 2027", eligibilityNote: "At least 18 months must remain in the Master's at programme start. BMW says non-EU applicants need a German study residence permit or settlement permit and very good German plus good English. It is likely not immediately accessible from Tunisia unless you first enter a qualifying German Master's and meet the language rule.",
+  },
+  {
+    id: "mercedes-inspire-graduates", name: "Mercedes-Benz — INspire Graduate Programme", url: "https://group.mercedes-benz.com/careers/graduates/inspire-journey/", region: "Germany and selected international locations", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi"], specialties: ["cloud", "network", "security-engineering", "grc", "all"],
+    description: "Graduate and young-professional development programme with placements in a selected target area; monitor the official job portal for cyber, IT and security vacancies.", cycle: "check", cycleLabel: "Next application phase not yet announced", eligibilityNote: "Mercedes-Benz states that applicants should have an above-average Master's, MBA or doctorate (applications before completion are possible) and at least three months of international experience. The page's listed July 2026 start has passed; specific postings set target field and location.",
+  },
+  {
+    id: "siemens-trainee-it-germany", name: "Siemens — Trainee@IT Germany", url: "https://www.siemens.com/en-us/company/jobs/early-careers/trainee-it-germany/", region: "International applicants → Germany", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi"], specialties: ["cloud", "network", "security-engineering", "all"], destinationCountries: ["Germany"],
+    description: "Two-year full-time IT graduate programme with real rotations across IT domains, including digitalization, cybersecurity and cloud; permanent employment is offered from day one according to Siemens programme information.", cycle: "annual", cycleLabel: "Annual intake; postings typically appear early in the year", eligibilityNote: "Siemens says international applicants may apply and prior Siemens experience is not required. The Germany page asks for a relevant degree completed within the past year, strong German and English, practical experience, and willingness to relocate/travel; visa arrangements remain role-specific.",
+  },
+  {
+    id: "airbus-global-graduate", name: "Airbus — Global Graduate Programme", url: "https://www.airbus.com/en/careers/students-and-graduates/graduates/aggp", region: "Worldwide; site and vacancy dependent", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["cloud", "appsec", "network", "security-engineering", "research", "all"],
+    description: "Structured graduate hiring programme with roles across engineering and digital technology, including cybersecurity. The employer page describes roles across its global sites.", cycle: "check", cycleLabel: "Vacancies open by location and intake", eligibilityNote: "International applications are welcomed, but work-permit support varies by role and country. Airbus says UK AGGP roles cannot provide Skilled Worker visa sponsorship; security-related posts may carry nationality or clearance restrictions.",
+  },
+  {
+    id: "thales-young-techies-portugal", name: "Thales Portugal — Young Techies Graduate Programme", url: "https://careers.thalesgroup.com/global/en/portugal-careers", region: "Portugal", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["cloud", "network", "security-engineering", "all"], destinationCountries: ["Portugal"],
+    description: "Annual one-year programme for engineering graduates with real projects, mentorship and possible continuation at Thales; the Portugal entity also works in cybersecurity and advanced technology.", cycle: "annual", cycleLabel: "Annual intake; check the official Portugal vacancies", eligibilityNote: "This is a location-specific graduate route, not a guaranteed cybersecurity placement. Confirm language, graduation timing and right-to-work or relocation requirements in the live posting.",
+  },
+  {
+    id: "bosch-graduate-pathways", name: "Bosch — Graduate Specialist and Junior Managers Programmes", url: "https://www.bosch.com/careers/career-opportunities/", region: "Worldwide; country-specific programmes", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships", "phd"], specialties: ["cloud", "network", "appsec", "security-engineering", "research", "all"],
+    description: "Bosch lists a Graduate Specialist Program for specialist careers and a Junior Managers Program with international rotations. Search local vacancies for information security, product security, automotive security, cloud and IT roles.", cycle: "check", cycleLabel: "Country-specific openings; monitor local Bosch career sites", eligibilityNote: "Programmes and degree/experience requirements vary by country and track; an international rotation does not itself guarantee visa sponsorship.",
+  },
+  {
+    id: "cisco-entry-level", name: "Cisco — Entry-Level, Graduate, Internship and Apprenticeship Roles", url: "https://careers.cisco.com/global/en/entry-level-careers", region: "Worldwide; regional vacancies", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["soc-ir", "cloud", "network", "appsec", "security-engineering", "all"],
+    description: "Cisco's official early-career route covers interns, co-ops, apprentices and recent graduates. Search security, networking, cloud, product engineering and technical support roles.", cycle: "check", cycleLabel: "Live vacancies; filter by country and entry level", eligibilityNote: "Cisco states that relocation is role- and business-dependent. Check local work authorization, study status, graduation window and language in each posting.",
+  },
+  {
+    id: "deutsche-bank-tech-graduate-bucharest", name: "Deutsche Bank — Global Technology Graduate Programme (Bucharest)", url: "https://careers.db.com/explore-the-bank/locations/emea/romania", region: "Romania", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["soc-ir", "cloud", "network", "security-engineering", "grc", "all"], destinationCountries: ["Romania"],
+    description: "A one-year technology graduate programme is described for the Bucharest technology centre, which works in cybersecurity, threat operations and information security. Use the linked current vacancy search; programme intake may not be open year-round.", cycle: "check", cycleLabel: "Check current Bucharest graduate vacancies", eligibilityNote: "The page describes student/graduate technology roles, but does not establish visa sponsorship. Confirm graduation timing, language and Romanian work authorization for the exact vacancy.",
+  },
+  {
+    id: "ing-tech-international-talent", name: "ING — Tech International Talent Programme", url: "https://careers.ing.com/en/tech-traineeship", region: "Netherlands and selected ING locations", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["cloud", "network", "security-engineering", "all"],
+    description: "Technology trainee pathway with real banking technology work and a structured development route. ING also advertises country-based student/graduate programmes; use the live vacancies rather than assuming one global intake.", cycle: "annual", cycleLabel: "Recruitment windows vary; current postings are published on ING Careers", eligibilityNote: "Programme eligibility is country-specific and may require a completed Master's degree. ING says visa sponsorship and relocation are available only for some roles; confirm the exact vacancy.",
+  },
+  {
+    id: "bank-of-america-cyber-analyst-program", name: "Bank of America — Global Technology Analyst: Cybersecurity", url: "https://careers.bankofamerica.com/en-us/students/programs/global-technology", region: "United States and selected hiring locations", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["soc-ir", "vulnerability", "grc", "security-engineering", "all"],
+    description: "A named early-career track focused on monitoring, detection, incident response, vulnerability assessment and security controls. Check the official portal for current location-specific analyst and internship roles.", cycle: "check", cycleLabel: "Recruiting cycles and locations vary", eligibilityNote: "The programme is vacancy- and location-specific; many US student roles require enrollment and local work authorization. Do not assume international sponsorship.",
+  },
+  {
+    id: "hsbc-students-graduates", name: "HSBC — Students and Graduates in Technology", url: "https://www.hsbc.com/careers/students-and-graduates", region: "Worldwide; country-specific programmes", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["soc-ir", "cloud", "network", "grc", "security-engineering", "all"],
+    description: "Official graduate and student programme hub. Search engineering, technology, cyber and risk openings by country; HSBC advertises genuine graduate programmes as well as student roles.", cycle: "check", cycleLabel: "Current roles and closing dates vary by country", eligibilityNote: "Each programme sets degree, graduation, language and work-permission rules. Some current country postings explicitly require existing local work authorization without HSBC sponsorship.",
+  },
+  {
+    id: "hsbc-2027-xian-engineering-graduate", name: "HSBC China — Engineering Graduate Programme 2027 (Xi'an)", url: "https://apply.careers.hsbc.com/emergingtalent/job/Xi%26apos%3Ban-Engineering-Graduate-SN-710077/1371118957/", region: "China → Xi'an", group: "jobs", sourceCategory: "employer", opportunityCategories: ["work", "cdi"], specialties: ["cloud", "network", "security-engineering", "all"], destinationCountries: ["China"],
+    description: "Specific two-year technology engineering graduate intake, scheduled to start 1 March 2027. HSBC lists the application closing date as 31 December 2026. This is a real graduate job, not a simulation; verify the live listing before applying.", cycle: "open", cycleLabel: "Apply by 31 Dec 2026 · Xi'an, China", deadline: "2026-12-31", deadlinePassedLabel: "The posted closing date has passed; confirm whether HSBC reopened the vacancy", eligibilityNote: "This posting requires fluent English and Mandarin, an eligible GPA, graduation by July 2027 or recent-graduate status, and existing legal permission to work in mainland China without HSBC visa sponsorship. Given your stated languages and Tunisia location, this is not a practical fit unless you independently meet Mandarin and China work-right requirements; it is not a cybersecurity-specific position.",
+  },
+  {
+    id: "jpmorgan-students-graduates", name: "JPMorganChase — Students and Graduates: Technology", url: "https://careers.jpmorgan.com/global/en/students", region: "Worldwide; location-specific programmes", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["soc-ir", "cloud", "network", "appsec", "security-engineering", "all"],
+    description: "Official student and graduate programme hub. Search technology analyst, software engineering, cyber, security operations, apprenticeship and internship opportunities by region.", cycle: "check", cycleLabel: "Applications open on regional recruiting calendars", eligibilityNote: "Degree, graduation date and work authorization are programme-specific; some regional programmes explicitly do not sponsor employment visas.",
+  },
+  {
+    id: "citi-technology-analyst-graduates", name: "Citi — Technology Analyst Programmes", url: "https://jobs.citi.com/students-and-graduates", region: "Worldwide; role-specific locations", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["cloud", "network", "security-engineering", "all"],
+    description: "Citi's official student and graduate job search includes technology analyst opportunities; some postings describe work across banking platforms and cybersecurity defenses.", cycle: "check", cycleLabel: "Live, location-specific postings", eligibilityNote: "Some roles are conversion-only or limited to a prior internship cohort. Verify graduation-date, local work authorization and sponsorship rules on each vacancy.",
+  },
+  {
+    id: "barclays-technology-graduates", name: "Barclays — Technology, Cyber and Security Early Careers", url: "https://search.jobs.barclays/early-careers", region: "United Kingdom and other listed locations", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["soc-ir", "cloud", "network", "security-engineering", "all"],
+    description: "Barclays publishes technology graduate programmes and cyber/security internships through its official early-careers portal. Search for live intake postings and locations.", cycle: "check", cycleLabel: "Applications depend on programme cycle and location", eligibilityNote: "Hiring and visa sponsorship vary by role. Some internships require current student status and may feed into graduate roles rather than offer direct external entry.",
+  },
+  {
+    id: "goldman-sachs-early-careers-engineering", name: "Goldman Sachs — Student and Graduate Engineering Careers", url: "https://www.goldmansachs.com/careers/students", region: "Worldwide; programme-specific locations", group: "cybersecurity", sourceCategory: "employer", opportunityCategories: ["work", "cdi", "internships"], specialties: ["cloud", "network", "security-engineering", "all"],
+    description: "Official student hub with internships and full-time analyst/associate routes. Goldman Sachs Engineering explicitly includes cyber security, software and systems engineering; track postings by region.", cycle: "check", cycleLabel: "Regional applications open on different cycles", eligibilityNote: "Programmes have distinct degree and experience requirements; advanced-degree associate roles may require additional experience. Confirm work authorization and sponsorship on each posting.",
+  },
 ];
 
 export interface SourceFilters {
@@ -384,6 +452,15 @@ export function findUnregisteredOpportunitySources(
     seen.add(url);
     return true;
   });
+}
+
+export function chunkCuratedOpportunitySources<T>(sources: T[], batchSize = 50): T[][] {
+  if (!Number.isInteger(batchSize) || batchSize < 1) throw new RangeError("Batch size must be a positive integer.");
+  const batches: T[][] = [];
+  for (let index = 0; index < sources.length; index += batchSize) {
+    batches.push(sources.slice(index, index + batchSize));
+  }
+  return batches;
 }
 
 function normalizeRegistryUrl(value: string | null): string {

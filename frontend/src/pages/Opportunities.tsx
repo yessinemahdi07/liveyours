@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import GlobalOpportunityExplorer from "../components/GlobalOpportunityExplorer";
-import { findUnregisteredOpportunitySources, GLOBAL_OPPORTUNITY_SOURCES, toRegistryPayload, type GlobalOpportunitySource } from "../lib/global-opportunity-sources";
+import { chunkCuratedOpportunitySources, findUnregisteredOpportunitySources, GLOBAL_OPPORTUNITY_SOURCES, toRegistryPayload, type GlobalOpportunitySource } from "../lib/global-opportunity-sources";
 import type {
   CanonicalOpportunity,
   OpportunityCategory,
@@ -309,11 +309,15 @@ export default function Opportunities() {
       if (missingSources.length) {
         setSourceImportError("");
         try {
-          const imported = await api.importCuratedOpportunitySources(missingSources.map(toRegistryPayload));
+          let createdCount = 0;
+          for (const sourceBatch of chunkCuratedOpportunitySources(missingSources.map(toRegistryPayload))) {
+            const imported = await api.importCuratedOpportunitySources(sourceBatch);
+            createdCount += imported.created_count;
+          }
           const refreshedSources = await api.getOpportunitySources();
           setSources(refreshedSources.sources);
-          setSourceImportMessage(imported.created_count > 0
-            ? `${imported.created_count} curated opportunity sources were added to your registry. Manual links are references and are never fetched.`
+          setSourceImportMessage(createdCount > 0
+            ? `${createdCount} curated opportunity sources were added to your registry. Manual links are references and are never fetched.`
             : "Your curated opportunity sources are already in the registry.");
         } catch {
           setSourceImportError("Curated sources could not all be saved automatically. Refresh this page to retry.");

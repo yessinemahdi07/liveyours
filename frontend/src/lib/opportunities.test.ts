@@ -83,7 +83,7 @@ test("curated worldwide sources sync idempotently into the authenticated registr
   const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
   const api = await readFile(new URL("src/lib/api.ts", frontendRoot), "utf8");
   assert.match(page, /findUnregisteredOpportunitySources\(GLOBAL_OPPORTUNITY_SOURCES, sourceResult\.sources\)/);
-  assert.match(page, /api\.importCuratedOpportunitySources\(missingSources\.map\(toRegistryPayload\)\)/);
+  assert.match(page, /chunkCuratedOpportunitySources\(missingSources\.map\(toRegistryPayload\)\)/);
   assert.match(page, /Manual links are references and are never fetched/);
   assert.match(api, /"\/api\/opportunity-sources\/import-curated"/);
 });
