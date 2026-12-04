@@ -51,6 +51,42 @@ test("South African scholarship references reflect Tunisian eligibility and clos
   assert.ok([mandelaRhodes, nrf, mastercard].every((source) => !source.feedUrl));
 });
 
+test("funded leadership and new-graduate sources cover Canada and worldwide mobility with eligibility caveats", () => {
+  const sources = new Map(GLOBAL_OPPORTUNITY_SOURCES.map((source) => [source.id, source]));
+  const mccall = sources.get("mccall-macbain-2028");
+  const schwarzman = sources.get("schwarzman-scholars-2028");
+  const kaust = sources.get("kaust-vsrp-cybersecurity");
+  const telus = sources.get("telus-graduate-tech-leadership");
+  const bell = sources.get("bell-technology-graduates");
+  const aalto = sources.get("aalto-secure-systems-msc-2027");
+  const helsinki = sources.get("helsinki-computer-science-msc-2027");
+  const haic = sources.get("haic-cybersecurity-scholarships");
+  assert.ok(mccall && schwarzman && kaust && telus && bell && aalto && helsinki && haic);
+  assert.deepEqual(mccall.destinationCountries, ["Canada"]);
+  assert.match(mccall.description, /full scholarship/i);
+  assert.match(mccall.eligibilityNote, /international applicants/i);
+  assert.equal(mccall.feedUrl, undefined);
+  assert.match(schwarzman.description, /fully funded/i);
+  assert.match(schwarzman.cycleLabel, /April.*September 2027/i);
+  assert.match(schwarzman.eligibilityNote, /finish their undergraduate degree by that date/i);
+  assert.match(kaust.description, /fully funded/i);
+  assert.match(kaust.eligibilityNote, /GPA/i);
+  assert.match(telus.description, /rotations/i);
+  assert.match(telus.description, /Cybersecurity/i);
+  assert.match(telus.eligibilityNote, /work authorization/i);
+  assert.match(bell.description, /graduate.*cybersecurity/i);
+  assert.match(bell.eligibilityNote, /work authorization/i);
+  assert.equal(bell.cycle, "check");
+  assert.equal(aalto.deadline, "2027-01-05");
+  assert.match(aalto.cycleLabel, /applications 7 December 2026/i);
+  assert.match(aalto.eligibilityNote, /do not cover living costs/i);
+  assert.equal(helsinki.deadline, "2027-01-19");
+  assert.match(helsinki.cycleLabel, /applications 5–19 January 2027/i);
+  assert.match(helsinki.eligibilityNote, /does not fund living expenses/i);
+  assert.match(haic.eligibilityNote, /number and type of awards vary each year/i);
+  assert.ok([mccall, schwarzman, kaust, telus, bell, aalto, helsinki, haic].every((source) => !source.feedUrl));
+});
+
 test("expanded worldwide directory includes verified early-career, scholarship, and cybersecurity sources", () => {
   const ids = new Set(GLOBAL_OPPORTUNITY_SOURCES.map((source) => source.id));
   for (const id of [
@@ -177,6 +213,63 @@ test("curated regional opportunities include verified Europe and Asia routes wit
   assert.match(sources.get("denmark-systematic-students-graduates")!.eligibilityNote, /7 years|EU|NATO/i);
   assert.match(sources.get("finland-aalto-doctoral-vacancies")!.eligibilityNote, /funding|funded/i);
   assert.match(sources.get("denmark-dtu-digital-security")!.eligibilityNote, /no.*vacanc|check.*vacanc/i);
+});
+
+test("Nordic early-career and Finnish cybersecurity pathways show current dates and funding limits", () => {
+  const sources = new Map(GLOBAL_OPPORTUNITY_SOURCES.map((source) => [source.id, source]));
+  const nordea = sources.get("nordea-graduate-programme-2027");
+  const ericsson = sources.get("sweden-ericsson-early-career");
+  const aalto = sources.get("aalto-secure-systems-msc-2027");
+  const helsinki = sources.get("helsinki-computer-science-msc-2027");
+  const haic = sources.get("haic-cybersecurity-scholarships");
+  assert.ok(nordea && ericsson && aalto && helsinki && haic);
+  assert.equal(nordea.deadline, "2027-02-14");
+  assert.match(nordea.cycleLabel, /1–14 February 2027/i);
+  assert.match(nordea.description, /paid full-time/i);
+  assert.match(nordea.eligibilityNote, /Master's degree before joining/i);
+  assert.match(nordea.eligibilityNote, /less than two years/i);
+  assert.equal(getOpportunitySourceCycle(nordea, new Date("2027-02-10T00:00:00Z")).status, "annual");
+  assert.match(ericsson.description, /18-month/i);
+  assert.match(ericsson.eligibilityNote, /work permits/i);
+  assert.match(ericsson.eligibilityNote, /August 2027/i);
+  assert.equal(aalto.deadline, "2027-01-05");
+  assert.equal(helsinki.deadline, "2027-01-19");
+  assert.match(haic.eligibilityNote, /guaranteed full funding/i);
+  assert.ok([nordea, ericsson, aalto, helsinki, haic].every((source) => !source.feedUrl));
+});
+
+test("MENA cybersecurity and employer sources separate international routes from national-only graduate programs", () => {
+  const sources = new Map(GLOBAL_OPPORTUNITY_SOURCES.map((source) => [source.id, source]));
+  const hbku = sources.get("hbku-cybersecurity-msc-2027");
+  const aramco = sources.get("aramco-international-careers");
+  const qatarEnergy = sources.get("qatarenergy-global-talent");
+  const emirates = sources.get("emirates-group-it-careers");
+  const g42 = sources.get("g42-global-careers");
+  const ocp = sources.get("ocp-graduate-industrial-tech-careers");
+  const orangeMea = sources.get("orange-mea-cyber-cloud-careers");
+  const eAnd = sources.get("eand-technology-careers");
+  const batelco = sources.get("batelco-technology-careers");
+  assert.ok(hbku && aramco && qatarEnergy && emirates && g42 && ocp && orangeMea && eAnd && batelco);
+  assert.deepEqual(hbku.destinationCountries, ["Qatar"]);
+  assert.equal(hbku.deadline, "2027-02-01");
+  assert.match(hbku.description, /cybersecurity/i);
+  assert.match(hbku.eligibilityNote, /GPA 3\.0/i);
+  assert.match(hbku.eligibilityNote, /IELTS 6\.5/i);
+  assert.match(hbku.eligibilityNote, /not guaranteed/i);
+  assert.match(aramco.eligibilityNote, /5 to 10 years/i);
+  assert.match(aramco.eligibilityNote, /Saudi nationals/i);
+  assert.match(qatarEnergy.description, /expatriate/i);
+  assert.match(qatarEnergy.eligibilityNote, /experience/i);
+  assert.match(emirates.eligibilityNote, /UAE Nationals/i);
+  assert.match(g42.eligibilityNote, /no verified graduate programme/i);
+  assert.match(ocp.description, /Industrial Tech & Digital/i);
+  assert.match(ocp.eligibilityNote, /no current vacancies/i);
+  assert.match(orangeMea.description, /Egypt.*Morocco.*Tunisia/i);
+  assert.match(orangeMea.eligibilityNote, /posting-specific/i);
+  assert.match(eAnd.description, /cybersecurity/i);
+  assert.match(eAnd.eligibilityNote, /Emirati graduates/i);
+  assert.match(batelco.eligibilityNote, /Bahraini nationality/i);
+  assert.ok([hbku, aramco, qatarEnergy, emirates, g42, ocp, orangeMea, eAnd, batelco].every((source) => !source.feedUrl));
 });
 
 test("curated source batches stay within the API limit and cover each source once", () => {
