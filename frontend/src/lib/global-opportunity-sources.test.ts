@@ -11,6 +11,7 @@ import {
   normalizeCountryName,
   toRegistryPayload,
 } from "./global-opportunity-sources.ts";
+import { buildCityPoints } from "./opportunity-map.ts";
 
 test("global source directory covers career, academic, and government programmes", () => {
   assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "euraxess"));
@@ -19,6 +20,17 @@ test("global source directory covers career, academic, and government programmes
   assert.ok(GLOBAL_OPPORTUNITY_SOURCES.some((source) => source.id === "daad-kospie"));
   assert.ok(GLOBAL_OPPORTUNITY_SOURCES.every((source) => source.url.startsWith("https://")));
   assert.equal(new Set(GLOBAL_OPPORTUNITY_SOURCES.map((source) => source.id)).size, GLOBAL_OPPORTUNITY_SOURCES.length);
+});
+
+test("official scholarship directory includes NPU and Türkiye government routes", () => {
+  const npu = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "npu-president-scholarship");
+  const turkiye = GLOBAL_OPPORTUNITY_SOURCES.find((source) => source.id === "turkiye-scholarships");
+  assert.ok(npu && turkiye);
+  assert.equal(npu.feedUrl, undefined);
+  assert.ok(npu.url.includes("nwpu.edu.cn"));
+  assert.equal(turkiye.feedUrl, undefined);
+  assert.ok(turkiye.url.includes("turkiyeburslari.gov.tr"));
+  assert.ok(turkiye.destinationCountries?.includes("Türkiye"));
 });
 
 test("expanded worldwide directory includes verified early-career, scholarship, and cybersecurity sources", () => {
@@ -212,4 +224,20 @@ test("time-limited programme labels switch to closed after their verified deadli
   assert.equal(getOpportunitySourceCycle(cybersure, new Date("2027-01-04T12:00:00Z")).status, "open");
   assert.equal(getOpportunitySourceCycle(cybersure, new Date("2027-01-05T00:00:00Z")).status, "closed");
   assert.equal(getOpportunitySourceCycle(cybersure, new Date("2027-01-05T00:00:00Z")).label, "2027 call closed · watch next intake");
+});
+
+test("map pins only opportunities with an explicit city and valid city coordinates", () => {
+  const points = buildCityPoints([
+    { id: 1, title: "Paris role", country: "France", official_source_url: "https://official.example/jobs/1", location_city: "Paris", location_latitude: 48.8566, location_longitude: 2.3522 },
+    { id: 2, title: "Remote role", country: "France", official_source_url: "https://official.example/jobs/2", location_city: null, location_latitude: null, location_longitude: null },
+    { id: 3, title: "Unverified city", country: "France", official_source_url: "https://official.example/jobs/3", location_city: "Lyon", location_latitude: null, location_longitude: null },
+    { id: 4, title: "Invalid coordinates", country: "France", official_source_url: "https://official.example/jobs/4", location_city: "Lille", location_latitude: 200, location_longitude: 3 },
+    { id: 5, title: "Untraceable post", country: "France", official_source_url: null, location_city: "Marseille", location_latitude: 43.2965, location_longitude: 5.3698 },
+  ] as never);
+
+  assert.equal(points.length, 1);
+  assert.equal(points[0].city, "Paris");
+  assert.equal(points[0].country, "France");
+  assert.deepEqual(points[0].coordinates, [2.3522, 48.8566]);
+  assert.deepEqual(points[0].opportunities.map((item) => item.id), [1]);
 });

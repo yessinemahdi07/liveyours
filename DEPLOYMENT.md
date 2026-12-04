@@ -44,6 +44,7 @@ Set these environment values in the Render service:
 | `BYTEZ_MODEL` | Optional Bytez chat model ID; defaults to `Qwen/Qwen3-4B` |
 | `BYTEZ_ENABLED` | `false` by default; keep disabled until a Bytez chat completion succeeds for this account |
 | `HOME_CITY` | Optional private trip-planning origin; leave unset to require a selected supported origin |
+| `OPPORTUNITY_GEOCODER_URL` | Optional HTTPS Nominatim-compatible search endpoint; defaults to OpenStreetMap Nominatim. It receives only an explicitly sourced city and country after owner approval. |
 | `LLM7_API_KEY` | Optional LLM7 fallback key; model defaults to the configured LLM7 `gpt-4o-mini-2024-07-18` endpoint |
 | `FREELLMAPI_URL` | Local FreeLLMAPI chat endpoint; defaults to `http://127.0.0.1:3001/v1/chat/completions` |
 | `FREELLMAPI_API_KEY` | Optional local FreeLLMAPI unified API key; do not set this on Render |

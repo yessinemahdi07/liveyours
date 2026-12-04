@@ -322,7 +322,20 @@ class OpportunitySourceMigrationTests(unittest.TestCase):
             "0013_durable_jobs_notifications.sql", "0014_scheduled_source_ingestion.sql",
             "0015_telegram_notification_delivery.sql",
             "0016_notification_preferences_and_events.sql",
+            "0017_opportunity_city_locations.sql",
         ])
+
+    def test_city_location_migration_is_additive_and_guards_coordinates(self):
+        path = Path(__file__).resolve().parents[1] / "migrations" / "0017_opportunity_city_locations.sql"
+        sql = path.read_text(encoding="utf-8").lower()
+        for expected in (
+            "add column location_city text", "add column location_latitude double precision",
+            "add column location_longitude double precision", "location_coordinate_pair_check",
+            "location_latitude_check", "location_longitude_check", "opportunities_city_location_idx",
+        ):
+            self.assertIn(expected, sql)
+        for forbidden in ("drop table", "truncate ", "delete from", "update opportunities"):
+            self.assertNotIn(forbidden, sql)
 
     def test_runtime_role_migration_is_non_login_and_keeps_migration_schema_private(self):
         path = Path(__file__).resolve().parents[1] / "migrations" / "0010_runtime_role.sql"

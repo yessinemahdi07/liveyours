@@ -95,9 +95,11 @@ test("worldwide explorer is integrated with canonical opportunities and the sour
   assert.match(page, /api\.createOpportunitySource\(toRegistryPayload\(resource\)\)/);
   assert.match(explorer, /world-atlas\/countries-110m\.json/);
   assert.match(explorer, /<ZoomableGroup/);
-  assert.match(explorer, /Approved opportunities/);
-  assert.match(explorer, /Official programme references/);
-  assert.match(explorer, /Global or location not specified/);
+  assert.match(explorer, /Reviewed postings geocoded to a city/);
+  assert.match(explorer, /Reference links are listed below and never create map pins/);
+  assert.match(explorer, /Not pinned · city not confirmed/);
+  assert.match(explorer, /buildCityPoints\(filteredOpportunities\)/);
+  assert.doesNotMatch(explorer, /destinationCountries/);
   assert.match(explorer, /Save reference/);
   assert.doesNotMatch(explorer, /fetch\(/);
 });

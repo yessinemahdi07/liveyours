@@ -252,6 +252,10 @@ export interface CanonicalOpportunity {
   description: string | null;
   organization: string | null;
   country: string | null;
+  location_city: string | null;
+  location_latitude: number | null;
+  location_longitude: number | null;
+  location_geocoded_at?: string | null;
   opportunity_type: string | null;
   level: string | null;
   field: string | null;

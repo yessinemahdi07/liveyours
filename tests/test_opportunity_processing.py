@@ -8,6 +8,7 @@ from liveyours.opportunity_processing import (
     EXTRACTION_TIMEOUT_SECONDS,
     EXTRACTION_SCHEMA_VERSION,
     build_extraction_messages,
+    city_is_explicit,
     find_possible_duplicate,
     normalize_deadline,
     process_candidate_text,
@@ -28,6 +29,7 @@ def valid_result():
         "stipend": None,
         "funding_coverage": "Tuition and living costs",
         "country": "Germany",
+        "city": None,
         "host_institution": "North University",
         "eligibility": "Relevant master's degree",
         "requirements": ["Research proposal"],
@@ -51,6 +53,12 @@ def valid_result():
 
 
 class OpportunityExtractionSchemaTests(unittest.TestCase):
+    def test_city_is_map_eligible_only_when_explicit_in_source_text(self):
+        self.assertTrue(city_is_explicit("Paris", "France", "PhD position based in Paris, France"))
+        self.assertTrue(city_is_explicit("São Paulo", "Brazil", "The role is in Sao Paulo, Brazil"))
+        self.assertFalse(city_is_explicit("Paris", "Germany", "Role open across France"))
+        self.assertFalse(city_is_explicit("", "France", "Paris, France"))
+
     def test_profile_matching_evidence_survives_extraction_roundtrip(self):
         payload = valid_result()
         payload.update({
@@ -81,6 +89,15 @@ class OpportunityExtractionSchemaTests(unittest.TestCase):
         self.assertIsNone(result["deadlines"][1]["normalized_date"])
         self.assertEqual(result["deadlines"][2]["state"], "rolling")
         self.assertIsNone(result["deadlines"][2]["normalized_date"])
+
+    def test_version_one_extractions_without_city_remain_editable(self):
+        legacy = valid_result()
+        legacy["schema_version"] = "1.0"
+        legacy.pop("city")
+        normalized = validate_extracted_opportunity(legacy)
+        self.assertEqual(normalized["schema_version"], EXTRACTION_SCHEMA_VERSION)
+        self.assertIsNone(normalized["city"])
+        self.assertIn("city", normalized["missing_fields"])
 
     def test_missing_information_is_not_replaced_with_invented_defaults(self):
         payload = valid_result()
@@ -123,6 +140,17 @@ class OpportunityExtractionSchemaTests(unittest.TestCase):
         self.assertIn("verbatim", prompt)
         for field in ("eligibility", "requirements", "funding", "language requirements", "institution"):
             self.assertIn(field, prompt)
+
+    def test_extraction_discards_city_not_explicitly_paired_with_country_in_source(self):
+        payload = valid_result()
+        payload.update({"city": "Paris", "country": "France"})
+
+        def complete(_payload, **_kwargs):
+            return {"choices": [{"message": {"content": json.dumps(payload)}}]}
+
+        result = process_candidate_text("A remote PhD open in France", complete, [])
+        self.assertIsNone(result["data"]["city"])
+        self.assertIn("city", result["data"]["missing_fields"])
 
     def test_one_bounded_repair_follows_invalid_json(self):
         responses = iter(["not json", json.dumps(valid_result())])

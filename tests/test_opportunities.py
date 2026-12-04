@@ -4,7 +4,7 @@ import os
 import unittest
 import copy
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import requests
 
 from liveyours.opportunities import CATEGORY_SECTIONS, segment_opportunities
@@ -347,6 +347,32 @@ class OpportunityApiBoundaryTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 401, path)
         get_db.assert_not_called()
 
+    def test_opportunity_api_returns_persisted_city_coordinates(self):
+        self.authenticated()
+        row = {
+            "id": 4, "title": "City-located role", "description": None, "organization": "Example",
+            "country": "France", "location_city": "Paris", "location_latitude": 48.8566,
+            "location_longitude": 2.3522, "location_geocoded_at": "2026-12-04T12:00:00+00:00",
+            "opportunity_type": "Job", "level": None, "field": "Cybersecurity", "funding_type": None,
+            "stipend_available": None, "stipend_details": None, "coverage": None,
+            "eligibility_requirements": None, "requirements": None, "language_requirements": None,
+            "application_url": "https://example.org/apply", "official_source_url": "https://example.org/post",
+            "availability_status": "active", "category_id": "work", "verification_status": "unverified",
+        }
+        cursor = MagicMock()
+        cursor.fetchall.side_effect = [[row], []]
+        cursor_context = MagicMock()
+        cursor_context.__enter__.return_value = cursor
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value = cursor_context
+        with patch.object(live, "get_db", return_value=connection):
+            response = self.client.get("/api/opportunities")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["opportunities"][0]["location_city"], "Paris")
+        self.assertEqual(response.json["opportunities"][0]["location_latitude"], 48.8566)
+        self.assertEqual(response.json["opportunities"][0]["location_longitude"], 2.3522)
+
     def test_cross_origin_ingestion_is_rejected_before_database_access(self):
         self.authenticated()
         with patch.object(live, "get_db") as get_db:
@@ -591,10 +617,10 @@ class OpportunityProcessingApiTests(unittest.TestCase):
 
     def valid_completion(self, provider="ollama", model="qwen3:4b"):
         data = {
-            "schema_version": "1.0", "title": "Secure Systems PhD", "category_id": "phd",
+            "schema_version": "1.1", "title": "Secure Systems PhD", "category_id": "phd",
             "opportunity_type": "PhD position", "level": "Doctoral", "field": "Security",
             "funding": "Full tuition waiver and EUR 1,500 monthly stipend", "stipend": "EUR 1,500/month for 36 months", "funding_coverage": "Tuition and living costs",
-            "country": "Germany", "host_institution": "North University, Faculty of Computing", "eligibility": "Applicants must hold a relevant master's degree",
+            "country": "Germany", "city": None, "host_institution": "North University, Faculty of Computing", "eligibility": "Applicants must hold a relevant master's degree",
             "requirements": ["Two recommendation letters", "Research proposal up to 5 pages"], "language_requirements": ["IELTS Academic 6.5 overall; no band below 6.0"], "application_deadline": "Apply by 15 June 2027",
             "admission_deadline": None, "funding_deadline": None, "registration_deadline": None,
             "deadlines": [], "application_url": None, "source_post_url": None,

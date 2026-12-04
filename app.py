@@ -40,7 +40,9 @@ from liveyours.opportunity_processing import (
     find_possible_duplicate,
     process_candidate_text,
     validate_extracted_opportunity,
+    city_is_explicit,
 )
+from liveyours.opportunity_geocoding import geocode_explicit_city
 from liveyours.candidate_intelligence import (
     build_roadmap,
     estimate_competitiveness,
@@ -1702,7 +1704,7 @@ def promote_opportunity_ingestion_item(item_id):
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                """SELECT id, extracted_data, processing_status, resulting_opportunity_id
+                """SELECT id, extracted_data, original_excerpt, processing_status, resulting_opportunity_id
                    FROM opportunity_ingestion_items WHERE id = %s FOR UPDATE""",
                 (item_id,),
             )
@@ -1720,6 +1722,16 @@ def promote_opportunity_ingestion_item(item_id):
                 data = validate_extracted_opportunity(data)
             except OpportunityExtractionError:
                 return jsonify({"error": "Correct this candidate before promoting it."}), 400
+            city = data.get("city")
+            country = data.get("country")
+            location = None
+            if city_is_explicit(city, country, item.get("original_excerpt", "")):
+                # Serialize public geocoder calls across app workers and stay well below Nominatim's limit.
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (981734021,))
+                time.sleep(1.1)
+                location = geocode_explicit_city(city, country)
+            else:
+                city = None
             cur.execute(
                 """SELECT id, title, organization, country, application_url, official_source_url
                    FROM opportunities ORDER BY id DESC LIMIT 500"""
@@ -1739,13 +1751,18 @@ def promote_opportunity_ingestion_item(item_id):
             stipend_available = False if stipend.startswith(("no", "none", "not offered")) else True if stipend else None
             cur.execute(
                 """INSERT INTO opportunities
-                   (title, description, organization, country, opportunity_type, level, field,
+                   (title, description, organization, country, location_city, location_latitude, location_longitude,
+                    location_geocoded_at, opportunity_type, level, field,
                     funding_type, stipend_available, stipend_details, coverage, eligibility_requirements,
                     requirements, language_requirements, application_url, official_source_url, availability_status)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, CASE WHEN %s IS NOT NULL THEN CURRENT_TIMESTAMP END,
+                           %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    RETURNING id""",
                 (
-                    data["title"], data.get("description"), data.get("host_institution"), data.get("country"),
+                    data["title"], data.get("description"), data.get("host_institution"), country,
+                    city, location.get("latitude") if location else None,
+                    location.get("longitude") if location else None,
+                    location.get("latitude") if location else None,
                     data.get("opportunity_type"), data.get("level"), data.get("field"), data.get("funding"),
                     stipend_available, data.get("stipend"), data.get("funding_coverage"), data.get("eligibility"),
                     "\n".join(data.get("requirements", [])) or None,
@@ -2661,6 +2678,7 @@ def list_opportunities():
                 if category:
                     cur.execute(
                         """SELECT o.id, o.title, o.description, o.organization, o.country,
+                                  o.location_city, o.location_latitude, o.location_longitude, o.location_geocoded_at,
                                   o.opportunity_type, o.level, o.field, o.funding_type,
                                   o.stipend_available, o.stipend_details, o.coverage,
                                   o.eligibility_requirements, o.requirements, o.language_requirements,
@@ -2673,6 +2691,7 @@ def list_opportunities():
                 else:
                     cur.execute(
                         """SELECT o.id, o.title, o.description, o.organization, o.country,
+                                  o.location_city, o.location_latitude, o.location_longitude, o.location_geocoded_at,
                                   o.opportunity_type, o.level, o.field, o.funding_type,
                                   o.stipend_available, o.stipend_details, o.coverage,
                                   o.eligibility_requirements, o.requirements, o.language_requirements,
