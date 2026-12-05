@@ -58,6 +58,10 @@ export const GLOBAL_OPPORTUNITY_SOURCES: GlobalOpportunitySource[] = [
     description: "Research vacancies and doctoral roles; MSCA Doctoral Network openings are also advertised here.", cycle: "check", cycleLabel: "Vacancies update frequently", eligibilityNote: "Requirements and mobility rules are vacancy-specific; MSCA Doctoral Network candidates can be any nationality.",
   },
   {
+    id: "mlscientist-public-phd-board", name: "ML Scientist — Public Machine Learning PhD and Research Board", url: "https://mlscientist.com/category/phd-positions/", region: "Worldwide", group: "academic", sourceCategory: "research", opportunityCategories: ["phd", "fellowships", "work"], specialties: ["ai-security", "research", "all"],
+    description: "Public deadline-sorted board of machine-learning and AI PhD opportunities, with adjacent research and academic-job categories. The publisher says listings are updated daily; follow each listing to its institution for the authoritative application details.", cycle: "check", cycleLabel: "Public listings · verify each posting and deadline at the institution", eligibilityNote: "PhD and research openings often require a completed Master's or equivalent, and funding varies by listing. The complete daily JSON/RSS feed is behind a paid access pass; LiveYours saves only this public board as a manual reference and does not fetch the private feed.",
+  },
+  {
     id: "msca-doctoral-networks", name: "Marie Skłodowska-Curie Doctoral Networks", url: "https://marie-sklodowska-curie-actions.ec.europa.eu/actions/doctoral-networks", region: "Europe, with international recruitment", group: "academic", sourceCategory: "research", opportunityCategories: ["phd", "fellowships"], specialties: ["research", "all"],
     description: "Funded doctoral vacancies across research and industry. Search project vacancies through EURAXESS.", cycle: "annual", cycleLabel: "Project calls and vacancies vary", eligibilityNote: "Any nationality may apply; each recruitment must satisfy the MSCA mobility rule and vacancy criteria.",
   },

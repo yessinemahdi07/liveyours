@@ -272,6 +272,16 @@ test("MENA cybersecurity and employer sources separate international routes from
   assert.ok([hbku, aramco, qatarEnergy, emirates, g42, ocp, orangeMea, eAnd, batelco].every((source) => !source.feedUrl));
 });
 
+test("ML Scientist is listed only as a public manual reference, not its paid private feed", () => {
+  const source = GLOBAL_OPPORTUNITY_SOURCES.find((item) => item.id === "mlscientist-public-phd-board");
+  assert.ok(source);
+  assert.equal(source.sourceCategory, "research");
+  assert.deepEqual(source.opportunityCategories, ["phd", "fellowships", "work"]);
+  assert.match(source.url, /mlscientist\.com\/category\/phd-positions/);
+  assert.equal(source.feedUrl, undefined);
+  assert.match(source.eligibilityNote, /paid access pass/i);
+});
+
 test("curated source batches stay within the API limit and cover each source once", () => {
   const sources = Array.from({ length: 117 }, (_, index) => ({ id: index }));
   const batches = chunkCuratedOpportunitySources(sources, 50);
