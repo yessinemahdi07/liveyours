@@ -282,6 +282,27 @@ test("ML Scientist is listed only as a public manual reference, not its paid pri
   assert.match(source.eligibilityNote, /paid access pass/i);
 });
 
+test("Nordic early-career hiring sources are public manual references with clear eligibility caveats", () => {
+  const sources = new Map(GLOBAL_OPPORTUNITY_SOURCES.map((source) => [source.id, source]));
+  const softwareOne = sources.get("softwareone-global-careers");
+  const dnv = sources.get("dnv-cyber-careers");
+  const dnvJunior = sources.get("dnv-junior-grc-stockholm-2026");
+  const netsecurity = sources.get("netsecurity-nordic-careers");
+  const accenture = sources.get("accenture-finland-cyber-internship-2027");
+  assert.ok(softwareOne && dnv && dnvJunior && netsecurity && accenture);
+  for (const source of [softwareOne, dnv, dnvJunior, netsecurity, accenture]) {
+    assert.equal(source.feedUrl, undefined);
+    assert.equal(toRegistryPayload(source).source_type, "manual");
+    assert.ok(source.url.startsWith("https://"));
+  }
+  assert.deepEqual(softwareOne.destinationCountries, ["Denmark", "Finland", "Norway", "Sweden"]);
+  assert.equal(dnvJunior.deadline, "2026-12-22");
+  assert.match(dnvJunior.eligibilityNote, /Swedish/i);
+  assert.match(netsecurity.description, /student|recent graduate/i);
+  assert.equal(accenture.deadline, "2026-12-10");
+  assert.match(accenture.eligibilityNote, /work permit.*permanent address/i);
+});
+
 test("curated source batches stay within the API limit and cover each source once", () => {
   const sources = Array.from({ length: 117 }, (_, index) => ({ id: index }));
   const batches = chunkCuratedOpportunitySources(sources, 50);
