@@ -2,25 +2,18 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import GlobalOpportunityExplorer from "../components/GlobalOpportunityExplorer";
-import { chunkCuratedOpportunitySources, findUnregisteredOpportunitySources, GLOBAL_OPPORTUNITY_SOURCES, toRegistryPayload, type GlobalOpportunitySource } from "../lib/global-opportunity-sources";
 import type {
   CanonicalOpportunity,
   OpportunityCategory,
   OpportunityExtractedData,
   OpportunityIngestionItem,
   OpportunityIngestionResponse,
-  OpportunitySourceRun,
-  RegisteredOpportunitySource,
 } from "../lib/contracts";
 import {
   candidateStatusLabel,
   candidateTitleForReview,
   OPPORTUNITY_CATEGORIES,
 } from "../lib/opportunities";
-
-const SOURCE_CATEGORIES: RegisteredOpportunitySource["source_category"][] = [
-  "university", "research", "employer", "job_board", "scholarship", "linkedin", "other",
-];
 
 function newIdempotencyKey(): string {
   return window.crypto.randomUUID();
@@ -267,23 +260,6 @@ export default function Opportunities() {
   const [categories, setCategories] = useState<OpportunityCategory[]>([]);
   const [opportunities, setOpportunities] = useState<CanonicalOpportunity[]>([]);
   const [batches, setBatches] = useState<OpportunityIngestionResponse[]>([]);
-  const [sources, setSources] = useState<RegisteredOpportunitySource[]>([]);
-  const [sourceRuns, setSourceRuns] = useState<Record<number, OpportunitySourceRun[]>>({});
-  const [sourceName, setSourceName] = useState("");
-  const [sourceType, setSourceType] = useState<RegisteredOpportunitySource["source_type"]>("rss");
-  const [sourceUrlDraft, setSourceUrlDraft] = useState("");
-  const [sourceCategory, setSourceCategory] = useState<RegisteredOpportunitySource["source_category"]>("other");
-  const [sourceCountry, setSourceCountry] = useState("");
-  const [sourceScope, setSourceScope] = useState("");
-  const [sourceEnabledDraft, setSourceEnabledDraft] = useState(true);
-  const [sourceMaxEntries, setSourceMaxEntries] = useState(25);
-  const [sourceRefreshMinutes, setSourceRefreshMinutes] = useState(360);
-  const [sourceCategoryIds, setSourceCategoryIds] = useState<RegisteredOpportunitySource["category_ids"]>([]);
-  const [editingSourceId, setEditingSourceId] = useState<number | null>(null);
-  const [busySourceId, setBusySourceId] = useState<number | null>(null);
-  const [sourceLoadError, setSourceLoadError] = useState("");
-  const [sourceImportMessage, setSourceImportMessage] = useState("");
-  const [sourceImportError, setSourceImportError] = useState("");
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [text, setText] = useState("");
@@ -301,34 +277,6 @@ export default function Opportunities() {
     setCategories(categoryResult.categories);
     setBatches(batchResult.batches);
     setOpportunities(opportunityResult.opportunities);
-    try {
-      const sourceResult = await api.getOpportunitySources();
-      setSources(sourceResult.sources);
-      setSourceLoadError("");
-      const missingSources = findUnregisteredOpportunitySources(GLOBAL_OPPORTUNITY_SOURCES, sourceResult.sources);
-      if (missingSources.length) {
-        setSourceImportError("");
-        try {
-          let createdCount = 0;
-          for (const sourceBatch of chunkCuratedOpportunitySources(missingSources.map(toRegistryPayload))) {
-            const imported = await api.importCuratedOpportunitySources(sourceBatch);
-            createdCount += imported.created_count;
-          }
-          const refreshedSources = await api.getOpportunitySources();
-          setSources(refreshedSources.sources);
-          setSourceImportMessage(createdCount > 0
-            ? `${createdCount} curated opportunity sources were added to your registry. Manual links are references and are never fetched.`
-            : "Your curated opportunity sources are already in the registry.");
-        } catch {
-          setSourceImportError("Curated sources could not all be saved automatically. Refresh this page to retry.");
-        }
-      } else {
-        setSourceImportError("");
-        setSourceImportMessage("");
-      }
-    } catch {
-      setSourceLoadError("The source registry is unavailable. Check that migration 0008 has been applied.");
-    }
   }, []);
 
   useEffect(() => {
@@ -367,122 +315,6 @@ export default function Opportunities() {
       setErrorMessage(error instanceof Error ? error.message : "Could not save this paste. Try again.");
       setStatusMessage("");
     } finally { setIsSubmitting(false); }
-  };
-
-  const resetSourceForm = () => {
-    setSourceName("");
-    setSourceType("rss");
-    setSourceUrlDraft("");
-    setSourceCategory("other");
-    setSourceCountry("");
-    setSourceScope("");
-    setSourceEnabledDraft(true);
-    setSourceMaxEntries(25);
-    setSourceRefreshMinutes(360);
-    setSourceCategoryIds([]);
-    setEditingSourceId(null);
-  };
-
-  const saveSource = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setErrorMessage("");
-    setStatusMessage("");
-    setBusySourceId(editingSourceId ?? -1);
-    const isEditing = editingSourceId !== null;
-    const sourcePayload = {
-      name: sourceName.trim(),
-      source_type: sourceType,
-      source_url: sourceUrlDraft.trim() || null,
-      source_category: sourceCategory,
-      geographic_scope: sourceScope.trim() || null,
-      country: sourceCountry.trim() || null,
-      enabled: sourceEnabledDraft,
-      category_ids: sourceCategoryIds,
-      max_entries: sourceMaxEntries,
-      refresh_interval_minutes: sourceRefreshMinutes,
-    };
-    try {
-      if (editingSourceId !== null) {
-        const current = sources.find((source) => source.id === editingSourceId);
-        if (!current) throw new Error("This source is no longer available. Refresh the page.");
-        await api.updateOpportunitySource({ ...current, ...sourcePayload });
-      } else {
-        await api.createOpportunitySource(sourcePayload);
-      }
-      resetSourceForm();
-      await refreshData();
-      setStatusMessage(isEditing ? "Source updated." : "Source saved.");
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Could not save this source.");
-    } finally {
-      setBusySourceId(null);
-    }
-  };
-
-  const editSource = (source: RegisteredOpportunitySource) => {
-    setEditingSourceId(source.id);
-    setSourceName(source.name);
-    setSourceType(source.source_type);
-    setSourceUrlDraft(source.source_url ?? "");
-    setSourceCategory(source.source_category);
-    setSourceCountry(source.country ?? "");
-    setSourceScope(source.geographic_scope ?? "");
-    setSourceEnabledDraft(source.enabled);
-    setSourceMaxEntries(source.ingestion_config.max_entries);
-    setSourceRefreshMinutes(source.ingestion_config.refresh_interval_minutes ?? 360);
-    setSourceCategoryIds(source.category_ids);
-    document.getElementById("sources-heading")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
-  const toggleSource = async (source: RegisteredOpportunitySource) => {
-    setBusySourceId(source.id);
-    setErrorMessage("");
-    try {
-      await api.updateOpportunitySource({ ...source, enabled: !source.enabled });
-      await refreshData();
-      setStatusMessage(source.enabled ? "Source disabled." : "Source enabled.");
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Could not update this source.");
-    } finally {
-      setBusySourceId(null);
-    }
-  };
-
-  const ingestSource = async (source: RegisteredOpportunitySource) => {
-    setBusySourceId(source.id);
-    setErrorMessage("");
-    setStatusMessage("Checking " + source.name + "…");
-    try {
-      const result = await api.ingestOpportunitySource(source.id, newIdempotencyKey());
-      const run = result.run;
-      if (run.batch_id) {
-        const batch = await api.getOpportunityIngestionBatch(run.batch_id);
-        setBatches((current) => [batch, ...current.filter((entry) => entry.batch.id !== batch.batch.id)]);
-        setSelectedBatchId(batch.batch.id);
-      }
-      const [freshSources, history] = await Promise.all([
-        api.getOpportunitySources(), api.getOpportunitySourceRuns(source.id),
-      ]);
-      setSources(freshSources.sources);
-      setSourceRuns((current) => ({ ...current, [source.id]: history.runs }));
-      setStatusMessage(run.created_count + " candidate" + (run.created_count === 1 ? "" : "s") + " added for review; " + run.duplicate_count + " duplicates skipped.");
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Could not check this source.");
-      api.getOpportunitySources().then((result) => setSources(result.sources)).catch(() => undefined);
-      api.getOpportunitySourceRuns(source.id).then((result) => setSourceRuns((current) => ({ ...current, [source.id]: result.runs }))).catch(() => undefined);
-      setStatusMessage("");
-    } finally {
-      setBusySourceId(null);
-    }
-  };
-
-  const loadSourceHistory = async (sourceId: number) => {
-    try {
-      const result = await api.getOpportunitySourceRuns(sourceId);
-      setSourceRuns((current) => ({ ...current, [sourceId]: result.runs }));
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Could not load source history.");
-    }
   };
 
   const runAction = async (itemId: number, action: () => Promise<unknown>, success: string) => {
@@ -527,26 +359,20 @@ export default function Opportunities() {
     } finally { setBusyId(null); }
   };
 
-  const addDirectorySource = async (resource: GlobalOpportunitySource) => {
-    const sourceUrl = (resource.feedUrl ?? resource.url).trim().toLocaleLowerCase().replace(/\/+$/, "");
-    if (sources.some((source) => source.source_url?.trim().toLocaleLowerCase().replace(/\/+$/, "") === sourceUrl)) {
-      throw new Error("This source is already in your registry.");
-    }
-    const result = await api.createOpportunitySource(toRegistryPayload(resource));
-    setSources((current) => [result.source, ...current.filter((source) => source.id !== result.source.id)]);
-  };
-
   const categoryCounts = new Map(categories.map((category) => [category.id, category.opportunity_count]));
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-7 px-4 py-6 sm:px-6 md:px-8 md:py-9">
-      <header className="space-y-2">
-        <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Opportunity tracker</p>
-        <h1 className="text-3xl font-bold tracking-tight text-[#211D2B]">Opportunities</h1>
-        <p className="max-w-2xl text-sm leading-6 text-[#777181]">Paste announcements, review extracted facts, then approve and add them to your tracker.</p>
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Opportunity tracker</p>
+          <h1 className="text-3xl font-bold tracking-tight text-[#211D2B]">Opportunities</h1>
+          <p className="max-w-2xl text-sm leading-6 text-[#777181]">Paste announcements, review extracted facts, then approve and add them to your tracker.</p>
+        </div>
+        <Link to="/sources" className="inline-flex min-h-11 items-center rounded-xl border border-[#DCD5E7] px-4 text-sm font-semibold text-violet-800 hover:bg-violet-50">Manage sources</Link>
       </header>
 
-      <GlobalOpportunityExplorer opportunities={opportunities} registeredSources={sources} onSaveSource={addDirectorySource} />
+      <GlobalOpportunityExplorer opportunities={opportunities} />
 
       <section aria-labelledby="paste-heading" className="rounded-3xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-6">
         <div className="mb-4">
@@ -567,109 +393,6 @@ export default function Opportunities() {
           <div aria-live="polite" className="min-h-5 text-sm text-[#6C3BC1]">{statusMessage}</div>
           <button type="submit" disabled={isSubmitting || !text.trim()} className="flex min-h-11 w-full items-center justify-center rounded-xl bg-[#7C3AED] px-5 text-sm font-semibold text-white transition hover:bg-[#6D28D9] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200 disabled:cursor-not-allowed disabled:opacity-55 sm:w-auto">{isSubmitting ? "Saving candidates…" : "Save for review"}</button>
         </form>
-      </section>
-
-      <section id="sources-heading" aria-labelledby="sources-title" className="rounded-3xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-6">
-        <div className="mb-5">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Discovery sources</p>
-          <h2 id="sources-title" className="mt-1 text-xl font-semibold text-[#211D2B]">Source registry</h2>
-          <p className="mt-1 max-w-3xl text-sm leading-6 text-[#777181]">The curated worldwide directory is added to this registry automatically. Public RSS/Atom feeds can be checked; manual links, including LinkedIn, remain references and are never fetched.</p>
-        </div>
-        <form onSubmit={(event) => void saveSource(event)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label className="block text-xs font-semibold text-[#514B5E]">Source name
-            <input required maxLength={160} value={sourceName} onChange={(event) => setSourceName(event.target.value)} placeholder="University opportunities" className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" />
-          </label>
-          <label className="block text-xs font-semibold text-[#514B5E]">Source type
-            <select value={sourceType} onChange={(event) => setSourceType(event.target.value as RegisteredOpportunitySource["source_type"])} className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal">
-              <option value="rss">Public RSS feed</option><option value="atom">Public Atom feed</option><option value="manual">Manual link or pasted source</option>
-            </select>
-          </label>
-          <label className="block text-xs font-semibold text-[#514B5E]">{sourceType === "manual" ? "Reference URL (optional)" : "Feed URL"}
-            <input required={sourceType !== "manual"} type="url" maxLength={2048} value={sourceUrlDraft} onChange={(event) => setSourceUrlDraft(event.target.value)} placeholder={sourceType === "manual" ? "https://www.linkedin.com/posts/…" : "https://example.org/opportunities.xml"} className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" />
-          </label>
-          <label className="block text-xs font-semibold text-[#514B5E]">Source category
-            <select value={sourceCategory} onChange={(event) => setSourceCategory(event.target.value as RegisteredOpportunitySource["source_category"])} className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal">
-              {SOURCE_CATEGORIES.map((value) => <option key={value} value={value}>{value.replace("_", " ")}</option>)}
-            </select>
-          </label>
-          <label className="block text-xs font-semibold text-[#514B5E]">Country
-            <input maxLength={100} value={sourceCountry} onChange={(event) => setSourceCountry(event.target.value)} placeholder="Optional" className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" />
-          </label>
-          <label className="block text-xs font-semibold text-[#514B5E]">Geographic scope
-            <input maxLength={160} value={sourceScope} onChange={(event) => setSourceScope(event.target.value)} placeholder="Global, Europe, North Africa…" className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" />
-          </label>
-          <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-[#514B5E]">
-            <input type="checkbox" checked={sourceEnabledDraft} onChange={(event) => setSourceEnabledDraft(event.target.checked)} className="h-4 w-4 rounded border-[#DCD5E7] accent-violet-700" />
-            Source enabled
-          </label>
-          {sourceType !== "manual" && <label className="block text-xs font-semibold text-[#514B5E]">Maximum entries per check (1–25)
-            <input type="number" min={1} max={25} value={sourceMaxEntries} onChange={(event) => setSourceMaxEntries(Number(event.target.value))} className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" />
-          </label>}
-          {sourceType !== "manual" && <label className="block text-xs font-semibold text-[#514B5E]">Scheduled refresh
-            <select value={sourceRefreshMinutes} onChange={(event) => setSourceRefreshMinutes(Number(event.target.value))} className="mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal">
-              <option value={60}>Every hour</option>
-              <option value={360}>Every 6 hours</option>
-              <option value={1440}>Daily</option>
-              <option value={10080}>Weekly</option>
-            </select>
-          </label>}
-          <fieldset className="sm:col-span-2 lg:col-span-3">
-            <legend className="text-xs font-semibold text-[#514B5E]">Opportunity categories</legend>
-            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
-              {OPPORTUNITY_CATEGORIES.map((category) => (
-                <label key={category.id} className="flex min-h-8 items-center gap-2 text-xs text-[#514B5E]">
-                  <input type="checkbox" checked={sourceCategoryIds.includes(category.id)} onChange={(event) => setSourceCategoryIds((current) => event.target.checked ? [...current, category.id] : current.filter((id) => id !== category.id))} className="h-4 w-4 rounded border-[#DCD5E7] accent-violet-700" />
-                  {category.label}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          {sourceType !== "manual" && <p className="sm:col-span-2 lg:col-span-3 rounded-xl bg-[#F8F6FB] px-3 py-2 text-xs leading-5 text-[#777181]">Scheduled checks require the Cloudflare Worker to be deployed. Each check is capped at 512 KB, your configured entry limit (up to 25), two redirects, and 15 seconds. Entries are saved for review; no application is submitted.</p>}
-          {sourceType === "manual" && <p className="sm:col-span-2 lg:col-span-3 rounded-xl bg-[#F8F6FB] px-3 py-2 text-xs leading-5 text-[#777181]">For LinkedIn or other manual sources, save the public link here, then paste content above with its source URL. LiveYours does not open restricted pages.</p>}
-          <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap gap-2">
-            <button type="submit" disabled={busySourceId !== null} className="min-h-11 rounded-xl bg-[#7C3AED] px-5 text-sm font-semibold text-white transition hover:bg-[#6D28D9] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200 disabled:opacity-50">{busySourceId === -1 ? "Saving…" : editingSourceId === null ? "Add source" : "Save source"}</button>
-            {editingSourceId !== null && <button type="button" onClick={resetSourceForm} className="min-h-11 rounded-xl border border-[#DCD5E7] px-4 text-sm font-semibold text-[#514B5E]">Cancel edit</button>}
-          </div>
-        </form>
-
-        <div className="mt-5 space-y-3">
-          {sourceLoadError && <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">{sourceLoadError}</p>}
-          {sourceImportMessage && <p role="status" className="rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-900">{sourceImportMessage}</p>}
-          {sourceImportError && <p role="alert" className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">{sourceImportError}</p>}
-          {isLoading ? <p role="status" className="text-sm text-[#777181]">Loading registered sources…</p> : sources.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-[#DCD5E7] bg-[#FCFBFE] p-4 text-sm text-[#777181]">No sources registered yet. Add a public feed or a manual reference above.</p>
-          ) : sources.map((source) => (
-            <article key={source.id} className="rounded-2xl border border-[#EAE5F2] bg-[#FCFBFE] p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="font-semibold text-[#342E40]">{source.name}</h3>
-                    <span className={source.enabled ? "rounded-full bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-800" : "rounded-full bg-[#F4F1F8] px-2.5 py-1 text-xs font-semibold text-[#6E697B]"}>{source.enabled ? "Enabled" : "Disabled"}</span>
-                    <span className="rounded-full border border-[#EAE5F2] bg-white px-2.5 py-1 text-xs text-[#6E697B]">{source.source_type.toUpperCase()}</span>
-                  </div>
-                  <p className="mt-1 break-all text-xs text-violet-800">{source.source_url ?? "No external URL"}</p>
-                  <p className="mt-1 text-xs text-[#777181]">{[source.source_category.replace("_", " "), source.country, source.geographic_scope, ...source.category_ids].filter(Boolean).join(" · ") || "No category or region specified"}</p>
-                  <p className="mt-2 text-xs text-[#514B5E]">Last check: {source.last_attempted_at ? source.last_status.replace("_", " ") + " · " + new Date(source.last_attempted_at).toLocaleString() : "Never checked"}{source.last_error_code ? " · " + source.last_error_code.replace(/_/g, " ") : ""}</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {source.source_type !== "manual" && <button type="button" disabled={!source.enabled || busySourceId !== null} onClick={() => void ingestSource(source)} className="min-h-10 rounded-xl bg-[#7C3AED] px-3 text-xs font-semibold text-white disabled:opacity-50">{busySourceId === source.id ? "Checking…" : "Check feed"}</button>}
-                  {source.source_type === "manual" && source.source_url && <button type="button" onClick={() => { setSourceUrl(source.source_url ?? ""); document.getElementById("opportunity-paste")?.scrollIntoView({ behavior: "smooth", block: "center" }); }} className="min-h-10 rounded-xl border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E]">Paste content</button>}
-                  <button type="button" disabled={busySourceId !== null} onClick={() => void toggleSource(source)} className="min-h-10 rounded-xl border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E] disabled:opacity-50">{source.enabled ? "Disable" : "Enable"}</button>
-                  <button type="button" onClick={() => editSource(source)} className="min-h-10 rounded-xl border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E]">Edit</button>
-                  <button type="button" onClick={() => void loadSourceHistory(source.id)} className="min-h-10 rounded-xl border border-[#DCD5E7] bg-white px-3 text-xs font-semibold text-[#514B5E]">History</button>
-                </div>
-              </div>
-              {sourceRuns[source.id] && <ol className="mt-3 space-y-2 border-t border-[#EAE5F2] pt-3">
-                {sourceRuns[source.id].length === 0 ? <li className="text-xs text-[#777181]">No ingestion runs recorded.</li> : sourceRuns[source.id].map((run) => (
-                  <li key={run.id} className="flex flex-wrap justify-between gap-2 text-xs text-[#514B5E]">
-                    <span>{"Run " + run.id + " · " + run.status.replace("_", " ") + " · " + run.discovered_count + " found · " + run.created_count + " new · " + run.duplicate_count + " duplicates"}</span>
-                    <span className="text-[#777181]">{run.error_code ? run.error_code.replace(/_/g, " ") : new Date(run.created_at).toLocaleString()}</span>
-                  </li>
-                ))}
-              </ol>}
-            </article>
-          ))}
-        </div>
       </section>
 
       <section aria-labelledby="review-heading" className="space-y-4">

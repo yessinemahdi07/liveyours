@@ -14,6 +14,7 @@ const Analytics = lazy(() => import("./pages/Analytics"));
 const History = lazy(() => import("./pages/History"));
 const Completed = lazy(() => import("./pages/Completed"));
 const Opportunities = lazy(() => import("./pages/Opportunities"));
+const Sources = lazy(() => import("./pages/Sources"));
 const Candidate = lazy(() => import("./pages/Candidate"));
 const Applications = lazy(() => import("./pages/Applications"));
 const Notifications = lazy(() => import("./pages/Notifications"));
@@ -96,6 +97,7 @@ function App() {
             <Route path="/history" element={<History />} />
             <Route path="/completed" element={<Completed />} />
             <Route path="/opportunities" element={<Opportunities />} />
+            <Route path="/sources" element={<Sources />} />
             <Route path="/candidate" element={<Candidate />} />
             <Route path="/applications" element={<Applications />} />
             <Route path="/notifications" element={<Notifications />} />

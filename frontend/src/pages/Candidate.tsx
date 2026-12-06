@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import type { CandidateProfile, CanonicalOpportunity, OpportunityRequirement, ReadinessAssessment, RoadmapAction } from "../lib/contracts";
+import { ProfileRecordsEditor, type ProfileListField, type ProfileRecord } from "../components/ProfileRecordsEditor";
 
 const listFields: Array<keyof CandidateProfile> = ["education", "skills", "certifications", "experience", "projects", "research", "languages", "publications", "portfolios", "preferences", "goals", "documents", "evidence"];
 
@@ -10,7 +11,6 @@ function emptyProfile(): CandidateProfile {
 
 function Candidate() {
   const [profile, setProfile] = useState<CandidateProfile>(emptyProfile);
-  const [listDrafts, setListDrafts] = useState<Record<string, string>>({});
   const [opportunities, setOpportunities] = useState<CanonicalOpportunity[]>([]);
   const [roadmap, setRoadmap] = useState<RoadmapAction[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(() => {
@@ -44,7 +44,6 @@ function Candidate() {
     Promise.all([api.getCandidateProfile(), api.getOpportunities(), api.getReadinessRoadmap()]).then(([saved, result, actions]) => {
       if (!active) return;
       setProfile(saved.profile);
-      setListDrafts(Object.fromEntries(listFields.map((field) => [field, JSON.stringify(saved.profile[field], null, 2)])));
       setVersion(saved.profile_version);
       setCompleteness(saved.completeness.percent);
       setOpportunities(result.opportunities);
@@ -53,23 +52,11 @@ function Candidate() {
     return () => { active = false; };
   }, []);
 
-  function updateList(field: keyof CandidateProfile, raw: string) {
-    setListDrafts((current) => ({ ...current, [field]: raw }));
-    setError("");
-  }
-
   async function saveProfile(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(""); setNotice("");
     try {
-      const next = { ...profile };
-      for (const field of listFields) {
-        const value: unknown = JSON.parse(listDrafts[field] ?? "[]");
-        if (!Array.isArray(value) || value.some((item) => typeof item !== "object" || item === null || Array.isArray(item))) throw new Error(`${field} must be a JSON array of objects.`);
-        Object.assign(next, { [field]: value });
-      }
-      const saved = await api.saveCandidateProfile(next);
+      const saved = await api.saveCandidateProfile(profile);
       setProfile(saved.profile); setVersion(saved.profile_version); setCompleteness(saved.completeness.percent);
-      setListDrafts(Object.fromEntries(listFields.map((field) => [field, JSON.stringify(saved.profile[field], null, 2)])));
       setNotice(`Profile saved as version ${saved.profile_version}.`);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save profile."); }
     finally { setBusy(false); }
@@ -122,7 +109,7 @@ function Candidate() {
       <form onSubmit={(event) => void saveProfile(event)} className="space-y-5">
         {(["summary", "professional_summary"] as const).map((key) => <label key={key} className="block text-sm font-semibold text-[#393443]">{key === "summary" ? "Personal summary" : "Professional summary"}<textarea value={profile[key]} maxLength={120000} onChange={(event) => setProfile((current) => ({ ...current, [key]: event.target.value }))} rows={3} className="mt-1.5 block min-h-24 w-full rounded-xl border border-[#DCD7E4] bg-white p-3 text-sm font-normal text-[#211D2B] outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-100" placeholder="Add only information you can confirm." /></label>)}
         <div className="grid gap-4 sm:grid-cols-2">
-          {listFields.map((field) => <label key={field} className="block text-sm font-semibold capitalize text-[#393443]">{field === "evidence" ? "Evidence portfolio" : field}<span className="mt-1 block text-xs font-normal text-[#777181]">JSON array of records. Evidence records may include id, evidence_type, date, verification_status, source, title and document_id.</span><textarea aria-label={`${field} JSON records`} value={listDrafts[field] ?? JSON.stringify(profile[field], null, 2)} onChange={(event) => updateList(field, event.target.value)} rows={4} spellCheck={false} className="mt-1.5 block min-h-28 w-full rounded-xl border border-[#DCD7E4] bg-[#FCFBFD] p-3 font-mono text-xs font-normal text-[#393443] outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-100" /></label>)}
+          {listFields.map((field) => <ProfileRecordsEditor key={field} field={field as ProfileListField} records={profile[field] as ProfileRecord[]} onChange={(records) => { setProfile((current) => ({ ...current, [field]: records })); setError(""); }} />)}
         </div>
         <div className="flex flex-wrap items-center gap-3 border-t border-[#EEEAF3] pt-4"><button disabled={busy} className="min-h-11 rounded-xl bg-violet-700 px-5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-60">{busy ? "Saving…" : "Save profile version"}</button><p className="text-xs text-[#777181]">Each changed save creates a historical version.</p></div>
       </form>

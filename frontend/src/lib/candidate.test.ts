@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 test("candidate page exposes profile, evidence, tri-state eligibility and distinct alignment", async () => {
-  const page = await readFile(new URL("../pages/Candidate.tsx", import.meta.url), "utf8");
-  assert.match(page, /Evidence portfolio/);
+  const [page, editor] = await Promise.all([
+    readFile(new URL("../pages/Candidate.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/ProfileRecordsEditor.tsx", import.meta.url), "utf8"),
+  ]);
+  assert.match(editor, /Evidence portfolio/);
   assert.match(page, /Eligibility breakdown/);
   assert.match(page, /Competitiveness alignment/);
   assert.match(page, /not an admission or hiring probability/);
@@ -26,4 +29,14 @@ test("candidate page and APIs keep the experience responsive and authenticated",
   assert.match(api, /getCandidateProfile/);
   assert.match(api, /assessOpportunity/);
   assert.match(app, /path="\/candidate"/);
+});
+
+test("candidate profile edits records with readable fields instead of raw JSON", async () => {
+  const page = await readFile(new URL("../pages/Candidate.tsx", import.meta.url), "utf8");
+  const editor = await readFile(new URL("../components/ProfileRecordsEditor.tsx", import.meta.url), "utf8").catch(() => "");
+  assert.match(page, /ProfileRecordsEditor/);
+  assert.match(editor, /const templates:/);
+  assert.match(editor, /Add \{labels\[field\]/);
+  assert.match(editor, /Remove/);
+  assert.doesNotMatch(page, /JSON array of records|JSON\.parse\(listDrafts/);
 });

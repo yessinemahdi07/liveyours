@@ -615,6 +615,9 @@ class OpportunityProcessingApiTests(unittest.TestCase):
         with self.client.session_transaction() as session:
             session["authenticated"] = True
 
+    def test_review_routes_share_the_canonical_opportunity_categories(self):
+        self.assertEqual(live.CATEGORY_SECTIONS, CATEGORY_SECTIONS)
+
     def valid_completion(self, provider="ollama", model="qwen3:4b"):
         data = {
             "schema_version": "1.1", "title": "Secure Systems PhD", "category_id": "phd",

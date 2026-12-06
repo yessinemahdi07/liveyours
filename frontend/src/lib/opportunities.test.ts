@@ -52,23 +52,28 @@ test("opportunities page and API keep paste intake accessible and non-fetching",
   assert.doesNotMatch(page, /<a\b[^>]*href=\{url\}/i);
 });
 
-test("source registry lives inside the established Opportunities page and keeps manual links un-fetched", async () => {
+test("source registry has a separate route and keeps manual links un-fetched", async () => {
   const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
+  const sources = await readFile(new URL("src/pages/Sources.tsx", frontendRoot), "utf8");
+  const app = await readFile(new URL("src/App.tsx", frontendRoot), "utf8");
   const api = await readFile(new URL("./api.ts", import.meta.url), "utf8");
-  assert.match(page, /Source registry/);
-  assert.match(page, /Public RSS feed/);
-  assert.match(page, /Public Atom feed/);
-  assert.match(page, /Manual link or pasted source/);
-  assert.match(page, /Paste content/);
-  assert.match(page, /Check feed/);
-  assert.match(page, /Scheduled refresh/);
-  assert.match(page, /Every 6 hours/);
-  assert.match(page, /refresh_interval_minutes/);
-  assert.match(page, /Cloudflare Worker to be deployed/);
-  assert.match(page, /History/);
-  assert.match(page, /text-violet-700/);
-  assert.match(page, /border-\[#EAE5F2\]/);
-  assert.match(page, /getOpportunitySourceRuns/);
+  assert.match(sources, /Registered sources/);
+  assert.match(sources, /Public RSS feed/);
+  assert.match(sources, /Public Atom feed/);
+  assert.match(sources, /Manual link or pasted source/);
+  assert.match(sources, /Paste content/);
+  assert.match(sources, /Check feed/);
+  assert.match(sources, /Scheduled refresh/);
+  assert.match(sources, /Every 6 hours/);
+  assert.match(sources, /refresh_interval_minutes/);
+  assert.match(sources, /source registry/);
+  assert.match(sources, /History/);
+  assert.match(sources, /text-violet-700/);
+  assert.match(sources, /border-\[#EAE5F2\]/);
+  assert.match(sources, /getOpportunitySourceRuns/);
+  assert.match(page, /to="\/sources"/);
+  assert.match(app, /path="\/sources"/);
+  assert.doesNotMatch(page, /getOpportunitySources/);
   assert.match(page, /Assess readiness/);
   const candidate = await readFile(new URL("src/pages/Candidate.tsx", frontendRoot), "utf8");
   assert.match(candidate, /opportunity_id/);
@@ -79,27 +84,35 @@ test("source registry lives inside the established Opportunities page and keeps 
   assert.doesNotMatch(page, /scrape/i);
 });
 
-test("curated worldwide sources sync idempotently into the authenticated registry on first visit", async () => {
-  const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
+test("curated worldwide sources sync idempotently when the Sources page is opened", async () => {
+  const page = await readFile(new URL("src/pages/Sources.tsx", frontendRoot), "utf8");
   const api = await readFile(new URL("src/lib/api.ts", frontendRoot), "utf8");
-  assert.match(page, /findUnregisteredOpportunitySources\(GLOBAL_OPPORTUNITY_SOURCES, sourceResult\.sources\)/);
-  assert.match(page, /chunkCuratedOpportunitySources\(missingSources\.map\(toRegistryPayload\)\)/);
-  assert.match(page, /Manual links are references and are never fetched/);
+  assert.match(page, /findUnregisteredOpportunitySources\(GLOBAL_OPPORTUNITY_SOURCES, result\.sources\)/);
+  assert.match(page, /chunkCuratedOpportunitySources\(missing\.map\(toRegistryPayload\)\)/);
+  assert.match(page, /Manual links remain references and are never fetched/);
   assert.match(api, /"\/api\/opportunity-sources\/import-curated"/);
 });
 
-test("worldwide explorer is integrated with canonical opportunities and the source registry", async () => {
+test("worldwide explorer stays on Opportunities while source management is separate", async () => {
   const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
   const explorer = await readFile(new URL("src/components/GlobalOpportunityExplorer.tsx", frontendRoot), "utf8");
-  assert.match(page, /<GlobalOpportunityExplorer opportunities=\{opportunities\} registeredSources=\{sources\}/);
-  assert.match(page, /api\.createOpportunitySource\(toRegistryPayload\(resource\)\)/);
+  assert.match(page, /<GlobalOpportunityExplorer opportunities=\{opportunities\}/);
+  assert.doesNotMatch(page, /toRegistryPayload|createOpportunitySource/);
+  assert.doesNotMatch(explorer, /GLOBAL_OPPORTUNITY_SOURCES|Curated source directory/);
   assert.match(explorer, /world-atlas\/countries-110m\.json/);
   assert.match(explorer, /<ZoomableGroup/);
   assert.match(explorer, /Reviewed postings geocoded to a city/);
-  assert.match(explorer, /Reference links are listed below and never create map pins/);
   assert.match(explorer, /Not pinned · city not confirmed/);
-  assert.match(explorer, /buildCityPoints\(filteredOpportunities\)/);
+  assert.match(explorer, /buildCityPoints\(kindFilteredOpportunities\)/);
   assert.doesNotMatch(explorer, /destinationCountries/);
-  assert.match(explorer, /Save reference/);
+  assert.doesNotMatch(explorer, /GLOBAL_OPPORTUNITY_SOURCES|Curated source directory/);
   assert.doesNotMatch(explorer, /fetch\(/);
+});
+
+test("world map exposes opportunity-kind checkboxes and filters pins by selected kinds", async () => {
+  const explorer = await readFile(new URL("src/components/GlobalOpportunityExplorer.tsx", frontendRoot), "utf8");
+  assert.match(explorer, /Choose opportunity types/);
+  assert.match(explorer, /type="checkbox"/);
+  assert.match(explorer, /selectedKinds/);
+  assert.match(explorer, /buildCityPoints\(kindFilteredOpportunities\)/);
 });

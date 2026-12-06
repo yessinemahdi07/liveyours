@@ -1,55 +1,30 @@
 import { useMemo, useState } from "react";
-import { ExternalLink, MapPin, Minus, Plus, Search, X } from "lucide-react";
+import { ExternalLink, MapPin, Minus, Plus, X } from "lucide-react";
 import { ComposableMap, Geographies, Geography, Graticule, Marker, Sphere } from "react-simple-maps/core";
 import { ZoomableGroup } from "react-simple-maps/zoom";
 import world from "world-atlas/countries-110m.json";
-import type { CanonicalOpportunity, RegisteredOpportunitySource } from "../lib/contracts.ts";
-import {
-  CYBERSECURITY_SPECIALTIES,
-  filterOpportunitySources,
-  filterOpportunitiesBySpecialty,
-  getOpportunitySourceCycle,
-  GLOBAL_OPPORTUNITY_SOURCES,
-  type CybersecuritySpecialtyId,
-  type GlobalOpportunitySource,
-  type OpportunitySourceGroup,
-} from "../lib/global-opportunity-sources.ts";
+import type { CanonicalOpportunity } from "../lib/contracts.ts";
+import { OPPORTUNITY_CATEGORIES, type OpportunityCategoryId } from "../lib/opportunities.ts";
+import { CYBERSECURITY_SPECIALTIES, filterOpportunitiesBySpecialty, type CybersecuritySpecialtyId } from "../lib/opportunity-specialties.ts";
 import { buildCityPoints } from "../lib/opportunity-map.ts";
 
 interface Props {
   opportunities: CanonicalOpportunity[];
-  registeredSources: RegisteredOpportunitySource[];
-  onSaveSource: (source: GlobalOpportunitySource) => Promise<void>;
 }
 
-export default function GlobalOpportunityExplorer({ opportunities, registeredSources, onSaveSource }: Props) {
+export default function GlobalOpportunityExplorer({ opportunities }: Props) {
   const [specialty, setSpecialty] = useState<CybersecuritySpecialtyId>("all");
-  const [sourceGroup, setSourceGroup] = useState<"all" | OpportunitySourceGroup>("all");
-  const [query, setQuery] = useState("");
+  const [selectedKinds, setSelectedKinds] = useState<Set<OpportunityCategoryId>>(() => new Set(OPPORTUNITY_CATEGORIES.map((category) => category.id)));
   const [selectedCityKey, setSelectedCityKey] = useState("");
-  const [busySource, setBusySource] = useState<string | null>(null);
-  const [saveMessage, setSaveMessage] = useState("");
   const [mapView, setMapView] = useState<{ center: [number, number]; zoom: number }>({ center: [0, 6], zoom: 1 });
 
-  const filteredOpportunities = useMemo(() => filterOpportunitiesBySpecialty(opportunities, specialty), [opportunities, specialty]);
-  const filteredSources = useMemo(() => filterOpportunitySources(GLOBAL_OPPORTUNITY_SOURCES, { category: sourceGroup, specialty, query }), [sourceGroup, specialty, query]);
-  const cityPoints = useMemo(() => buildCityPoints(filteredOpportunities), [filteredOpportunities]);
+  const specialtyFilteredOpportunities = useMemo(() => filterOpportunitiesBySpecialty(opportunities, specialty), [opportunities, specialty]);
+  const kindFilteredOpportunities = useMemo(
+    () => specialtyFilteredOpportunities.filter((opportunity) => opportunity.category_id !== null && selectedKinds.has(opportunity.category_id)),
+    [specialtyFilteredOpportunities, selectedKinds],
+  );
+  const cityPoints = useMemo(() => buildCityPoints(kindFilteredOpportunities), [kindFilteredOpportunities]);
   const selectedPoint = cityPoints.find((point) => point.key === selectedCityKey);
-  const registeredUrls = new Set(registeredSources.map((source) => source.source_url?.trim().toLocaleLowerCase().replace(/\/+$/, ""))
-    .filter((url): url is string => Boolean(url)));
-
-  const saveSource = async (source: GlobalOpportunitySource) => {
-    setBusySource(source.id);
-    setSaveMessage("");
-    try {
-      await onSaveSource(source);
-      setSaveMessage(`${source.name} saved to your source registry.`);
-    } catch (error) {
-      setSaveMessage(error instanceof Error ? error.message : `Could not save ${source.name}.`);
-    } finally {
-      setBusySource(null);
-    }
-  };
 
   return (
     <section aria-labelledby="world-map-heading" className="space-y-5 rounded-3xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-6">
@@ -65,6 +40,28 @@ export default function GlobalOpportunityExplorer({ opportunities, registeredSou
           </select>
         </label>
       </div>
+
+      <fieldset className="rounded-xl border border-[#EAE5F2] bg-[#FCFBFE] p-3 sm:p-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <legend className="text-sm font-semibold text-[#342E40]">Choose opportunity types</legend>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setSelectedKinds(new Set(OPPORTUNITY_CATEGORIES.map((category) => category.id)))} className="min-h-9 rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 hover:bg-violet-50">Select all</button>
+            <button type="button" onClick={() => setSelectedKinds(new Set())} className="min-h-9 rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-[#514B5E] hover:bg-white">Clear</button>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {OPPORTUNITY_CATEGORIES.map((category) => (
+            <label key={category.id} className="flex min-h-10 items-center gap-2 rounded-lg bg-white px-2 text-sm text-[#393443]">
+              <input type="checkbox" checked={selectedKinds.has(category.id)} onChange={(event) => setSelectedKinds((current) => {
+                const next = new Set(current);
+                if (event.target.checked) next.add(category.id); else next.delete(category.id);
+                return next;
+              })} className="h-4 w-4 accent-violet-700" />
+              {category.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(18rem,0.8fr)]">
         <div className="overflow-hidden rounded-2xl border border-[#EAE5F2] bg-[#F7F4FB]">
@@ -123,7 +120,7 @@ export default function GlobalOpportunityExplorer({ opportunities, registeredSou
               </div>
               {selectedPoint && <button type="button" aria-label="Clear selected city" onClick={() => setSelectedCityKey("")} className="rounded-lg p-1.5 text-[#777181] hover:bg-violet-50"><X size={16} /></button>}
             </div>
-            <p className="mt-2 text-sm text-[#514B5E]">{selectedPoint ? `${selectedPoint.opportunities.length} reviewed posting${selectedPoint.opportunities.length === 1 ? "" : "s"} mapped to this city.` : `${cityPoints.length} confirmed city locations · ${filteredOpportunities.length - cityPoints.reduce((sum, point) => sum + point.opportunities.length, 0)} opportunities not pinned because a precise city location is unavailable.`}</p>
+            <p className="mt-2 text-sm text-[#514B5E]">{selectedPoint ? `${selectedPoint.opportunities.length} reviewed posting${selectedPoint.opportunities.length === 1 ? "" : "s"} mapped to this city.` : `${cityPoints.length} confirmed city locations · ${kindFilteredOpportunities.length - cityPoints.reduce((sum, point) => sum + point.opportunities.length, 0)} opportunities not pinned because a precise city location is unavailable.`}</p>
           </div>
 
           {selectedPoint ? (
@@ -138,59 +135,11 @@ export default function GlobalOpportunityExplorer({ opportunities, registeredSou
         </aside>
       </div>
 
-      <section aria-labelledby="source-directory-heading" className="space-y-3 border-t border-[#F0EDF4] pt-5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Curated source directory</p>
-            <h3 id="source-directory-heading" className="mt-1 text-lg font-semibold text-[#211D2B]">Worldwide jobs, study and government programmes</h3>
-            <p className="mt-1 text-sm text-[#777181]">Official links are saved as references. Only a validated RSS/Atom source is fetched; saving a link does not create automatic ingestion.</p>
-          </div>
-          <label className="block w-full text-xs font-semibold text-[#514B5E] sm:w-48">Source type
-            <select aria-label="Filter source category" value={sourceGroup} onChange={(event) => setSourceGroup(event.target.value as "all" | OpportunitySourceGroup)} className="mt-1 min-h-10 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal">
-              <option value="all">All resources</option><option value="jobs">Jobs</option><option value="academic">Master’s, PhD & research</option><option value="government">Government programmes</option><option value="cybersecurity">Cybersecurity employers</option>
-            </select>
-          </label>
-        </div>
-
-        <label className="relative block">
-          <Search size={16} className="absolute left-3 top-3.5 text-[#777181]" aria-hidden="true" />
-          <input type="search" aria-label="Search worldwide resources" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search GRC, DFIR, SOC, cloud, scholarships, country…" className="min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white pl-9 pr-3 text-sm outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" />
-        </label>
-        {saveMessage && <p role="status" className="text-sm text-violet-800">{saveMessage}</p>}
-
-        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {filteredSources.map((source) => {
-            const registryUrl = source.feedUrl ?? source.url;
-            const alreadySaved = registeredUrls.has(registryUrl.trim().toLocaleLowerCase().replace(/\/+$/, ""));
-            const cycle = getOpportunitySourceCycle(source);
-            return (
-              <li key={source.id} className="flex min-w-0 flex-col rounded-2xl border border-[#EAE5F2] bg-white p-4 shadow-sm">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <span className="rounded-full bg-violet-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-violet-800">{source.group}</span>
-                    <h4 className="mt-2 font-semibold text-[#211D2B]">{source.name}</h4>
-                  </div>
-                  <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${cycle.status === "open" ? "bg-emerald-50 text-emerald-800" : cycle.status === "closed" ? "bg-[#F4F1F8] text-[#6E697B]" : "bg-amber-50 text-amber-900"}`}>{cycle.label}</span>
-                </div>
-                <p className="mt-2 text-xs font-medium text-[#777181]">{source.region}</p>
-                <p className="mt-2 flex-1 text-sm leading-5 text-[#514B5E]">{source.description}</p>
-                <p className="mt-3 rounded-xl bg-[#F8F6FB] px-3 py-2 text-xs leading-5 text-[#514B5E]"><span className="font-semibold">Eligibility check: </span>{source.eligibilityNote}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <a href={source.url} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 hover:bg-violet-50">Official source <ExternalLink size={13} aria-hidden="true" /></a>
-                  <button type="button" disabled={alreadySaved || busySource === source.id} onClick={() => void saveSource(source)} className="min-h-9 rounded-lg bg-violet-700 px-3 text-xs font-semibold text-white hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-55">{alreadySaved ? "Already saved" : busySource === source.id ? "Saving…" : source.feedUrl ? "Add feed" : "Save reference"}</button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-        {filteredSources.length === 0 && <p className="rounded-2xl border border-dashed border-[#DCD5E7] p-5 text-sm text-[#777181]">No sources match those filters.</p>}
-      </section>
-
-      {filteredOpportunities.some((opportunity) => !opportunity.location_city || opportunity.location_latitude == null || opportunity.location_longitude == null) && (
+      {kindFilteredOpportunities.some((opportunity) => !opportunity.location_city || opportunity.location_latitude == null || opportunity.location_longitude == null) && (
         <section aria-label="Opportunities without confirmed city locations" className="rounded-2xl border border-[#EAE5F2] bg-[#FCFBFE] p-4">
           <h3 className="font-semibold text-[#342E40]">Not pinned · city not confirmed</h3>
           <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-            {filteredOpportunities.filter((opportunity) => !opportunity.location_city || opportunity.location_latitude == null || opportunity.location_longitude == null).map((opportunity) => <li key={opportunity.id} className="rounded-xl border border-[#EAE5F2] bg-white p-3">
+            {kindFilteredOpportunities.filter((opportunity) => !opportunity.location_city || opportunity.location_latitude == null || opportunity.location_longitude == null).map((opportunity) => <li key={opportunity.id} className="rounded-xl border border-[#EAE5F2] bg-white p-3">
               <p className="text-sm font-semibold text-[#342E40]">{opportunity.title}</p>
               <p className="mt-1 text-xs text-[#777181]">{opportunity.organization ?? "Organization not stated"} · {[opportunity.location_city, opportunity.country].filter(Boolean).join(", ") || "Location not specified"}</p>
             </li>)}

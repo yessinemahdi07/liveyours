@@ -22,6 +22,7 @@ from werkzeug.utils import secure_filename
 from liveyours.documents import DocumentLimits, extract_document_text as _extract_document_text, select_document_excerpt, sample_document_text
 from liveyours.ai.providers import account_id_is_valid, has_provider_key, request_completion
 from liveyours.opportunities import (
+    CATEGORY_SECTIONS,
     MAX_CANDIDATES,
     OpportunityInputError,
     ingestion_request_hash,
