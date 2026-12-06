@@ -28,38 +28,38 @@ export default function Layout({ children, onSignOut }: { children: React.ReactN
   ];
 
   return (
-    <div className="flex h-[100dvh] min-h-0 min-w-0 overflow-hidden bg-white text-[#1D1D1F]">
+    <div className="ly-app-shell flex h-[100dvh] min-h-0 min-w-0 overflow-hidden text-[#1D1D1F]">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex flex-col w-64 bg-white border-r border-gray-200 z-20">
-        <div className="p-6 flex items-center gap-3">
+      <aside className="ly-sidebar hidden w-64 flex-col border-r z-20 md:flex">
+        <div className="flex items-center gap-3 px-5 pb-5 pt-6">
           <Logo />
           <div>
-            <h1 className="text-xl font-black tracking-tight leading-none">L.Y</h1>
-            <p className="text-[10px] font-bold text-gray-400 mt-1 uppercase tracking-widest">LiveYours</p>
+            <h1 className="text-xl font-bold tracking-[-0.045em] leading-none">L.Y</h1>
+            <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8E899A]">LiveYours</p>
           </div>
         </div>
-        <button type="button" onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="mx-3 mb-4 flex min-h-11 items-center gap-2 rounded-xl border border-[#E9E6EF] px-3 text-sm font-medium text-[#6E697B] transition hover:border-[#CBB8F8] hover:bg-[#FAF8FD] hover:text-[#6C3BC1]">
+        <button type="button" onClick={() => window.dispatchEvent(new Event(PALETTE_EVENT))} className="mx-3 mb-3 flex min-h-11 items-center gap-2 rounded-xl border border-[#E8E4F0] bg-white/80 px-3 text-sm font-medium text-[#6E697B] shadow-[0_1px_2px_rgba(33,24,54,0.03)] transition hover:border-[#CBB8F8] hover:bg-white hover:text-[#6C3BC1]">
           <Command size={16} /><span>Find anything</span><kbd className="ml-auto rounded-md bg-[#F4F1F8] px-1.5 py-0.5 text-[10px]">⌘ K</kbd>
         </button>
-        <button type="button" onClick={() => window.dispatchEvent(new Event(CAPTURE_EVENT))} className="mx-3 mb-4 flex min-h-11 items-center gap-2 rounded-xl bg-[#F2EDFF] px-3 text-sm font-semibold text-[#6C3BC1] transition hover:bg-[#E9DFFF]">
+        <button type="button" onClick={() => window.dispatchEvent(new Event(CAPTURE_EVENT))} className="mx-3 mb-5 flex min-h-11 items-center gap-2 rounded-xl bg-[#F1ECFF] px-3 text-sm font-semibold text-[#6538BE] transition hover:bg-[#E9E2FF]">
           <Plus size={16} /> Quick capture
         </button>
-        <nav className="flex-1 px-3 space-y-1">
+        <nav className="flex-1 space-y-1 px-3">
           {navItems.map((item) => {
             const isActive = location.pathname === item.path || (item.path !== '/' && location.pathname.startsWith(item.path));
             return (
-              <Link key={item.name} to={item.path} className={`flex items-center gap-3 px-4 py-3 rounded-2xl transition-all font-semibold text-sm ${isActive ? "bg-[#7C3AED] text-white shadow-lg shadow-violet-500/30" : "text-gray-500 hover:bg-gray-50"}`}>
+              <Link key={item.name} to={item.path} aria-current={isActive ? "page" : undefined} className={`ly-nav-link flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium ${isActive ? "ly-nav-link-active" : ""}`}>
                 {item.icon} <span>{item.name}</span>
               </Link>
             );
           })}
         </nav>
-        <button type="button" onClick={() => void onSignOut()} className="m-3 flex min-h-11 items-center gap-3 rounded-xl px-4 text-sm font-semibold text-gray-500 transition hover:bg-gray-50 hover:text-gray-900"><LogOut size={18} />Sign out</button>
+        <button type="button" onClick={() => void onSignOut()} className="mx-3 mb-3 mt-2 flex min-h-11 items-center gap-3 rounded-xl px-3.5 text-sm font-medium text-[#777387] transition hover:bg-white hover:text-[#30283B]"><LogOut size={18} />Sign out</button>
       </aside>
 
       {/* Main Content */}
-      <main className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="flex-1 overflow-y-auto ios-scroll pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
+      <main className="ly-main relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="ly-page-scroll flex-1 overflow-y-auto ios-scroll pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0">
           {children}
         </div>
       </main>
@@ -73,7 +73,7 @@ export default function Layout({ children, onSignOut }: { children: React.ReactN
         ))}
         <button role="menuitem" type="button" onClick={() => { setMoreOpen(false); void onSignOut(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold text-gray-600 hover:bg-violet-50"><LogOut size={20} />Sign out</button>
       </div>}
-      <nav aria-label="Main navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-xl border-t border-gray-200 z-50 pb-safe">
+      <nav aria-label="Main navigation" className="ly-mobile-nav fixed bottom-0 left-0 right-0 z-50 border-t pb-safe backdrop-blur-xl md:hidden">
         <div className="grid grid-cols-5 items-center px-1">
           {navItems.filter((item) => ["Home", "Chat", "Log", "Stats"].includes(item.name)).map((item) => {
             const isActive = location.pathname === item.path || (item.path !== '/' && location.pathname.startsWith(item.path));

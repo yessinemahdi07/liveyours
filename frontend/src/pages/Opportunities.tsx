@@ -12,6 +12,7 @@ import type {
 import {
   candidateStatusLabel,
   candidateTitleForReview,
+  normalizeOpportunityExtractedData,
   OPPORTUNITY_CATEGORIES,
   safeExternalOpportunityUrl,
 } from "../lib/opportunities";
@@ -32,7 +33,7 @@ function blankExtraction(): OpportunityExtractedData {
 }
 
 function extractionDraft(data: OpportunityExtractedData): OpportunityExtractedData {
-  return { ...blankExtraction(), ...data };
+  return normalizeOpportunityExtractedData({ ...blankExtraction(), ...data });
 }
 
 function listText(values: string[]): string {
@@ -68,10 +69,11 @@ function CandidateCard({
   onPromote: () => void;
   onMerge: () => void;
 }) {
-  const [draft, setDraft] = useState(() => extractionDraft(item.extracted_data));
-  const [requirementsText, setRequirementsText] = useState(() => listText(item.extracted_data.requirements));
-  const [languageRequirementsText, setLanguageRequirementsText] = useState(() => listText(item.extracted_data.language_requirements));
-  const [deadlinesText, setDeadlinesText] = useState(() => item.extracted_data.deadlines.map((deadline) => `${deadline.deadline_type} | ${deadline.original_text}`).join("\n"));
+  const data = extractionDraft(item.extracted_data);
+  const [draft, setDraft] = useState(data);
+  const [requirementsText, setRequirementsText] = useState(() => listText(data.requirements));
+  const [languageRequirementsText, setLanguageRequirementsText] = useState(() => listText(data.language_requirements));
+  const [deadlinesText, setDeadlinesText] = useState(() => data.deadlines.map((deadline) => `${deadline.deadline_type} | ${deadline.original_text}`).join("\n"));
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState("");
@@ -118,22 +120,22 @@ function CandidateCard({
   const canReview = ["processed", "needs_correction", "pending_review"].includes(item.processing_status);
   const canApprove = ["processed", "needs_correction"].includes(item.processing_status);
   const canReject = !["processing", "promoted", "duplicate", "rejected"].includes(item.processing_status);
-  const category = OPPORTUNITY_CATEGORIES.find((entry) => entry.id === item.extracted_data.category_id)
+  const category = OPPORTUNITY_CATEGORIES.find((entry) => entry.id === data.category_id)
     ?? OPPORTUNITY_CATEGORIES.find((entry) => entry.id === item.candidate_classification);
-  const location = [item.extracted_data.city, item.extracted_data.country].filter(Boolean).join(", ") || "Location not confirmed";
-  const opportunityType = [item.extracted_data.opportunity_type, item.extracted_data.level].filter(Boolean).join(" · ") || category?.label || "Type not classified";
-  const description = item.extracted_data.description || item.candidate_description || item.original_excerpt;
-  const websiteUrl = safeExternalOpportunityUrl(item.extracted_data.application_url)
-    ?? safeExternalOpportunityUrl(item.extracted_data.source_post_url)
+  const location = [data.city, data.country].filter(Boolean).join(", ") || "Location not confirmed";
+  const opportunityType = [data.opportunity_type, data.level].filter(Boolean).join(" · ") || category?.label || "Type not classified";
+  const description = data.description || item.candidate_description || item.original_excerpt;
+  const websiteUrl = safeExternalOpportunityUrl(data.application_url)
+    ?? safeExternalOpportunityUrl(data.source_post_url)
     ?? safeExternalOpportunityUrl(sourceUrl)
     ?? item.associated_urls.map(safeExternalOpportunityUrl).find(Boolean)
     ?? null;
 
   return (
-    <li className="flex min-w-0 flex-col rounded-2xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-5">
+    <li className="ly-listing-card flex min-w-0 flex-col rounded-[22px] border p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="mt-1 font-semibold text-[#211D2B]">{candidateTitleForReview(item.extracted_data.title ?? item.candidate_title)}</h3>
+          <h3 className="mt-1 font-semibold text-[#211D2B]">{candidateTitleForReview(data.title ?? item.candidate_title)}</h3>
         </div>
         <span className="rounded-full bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-800">
           {candidateStatusLabel(item.processing_status)}
@@ -145,18 +147,18 @@ function CandidateCard({
           <Detail label="Location" value={location} />
           <Detail label="Type" value={opportunityType} />
           {category && <Detail label="Category" value={category.label} />}
-          <Detail label="Institution / employer" value={item.extracted_data.host_institution || "Not stated"} />
+          <Detail label="Institution / employer" value={data.host_institution || "Not stated"} />
           <div className="sm:col-span-2"><Detail label="Description" value={description || "Description not available yet."} /></div>
-          <div className="sm:col-span-2"><Detail label="Eligibility" value={item.extracted_data.eligibility ?? "Not stated"} /></div>
-          <Detail label="Funding" value={[item.extracted_data.funding, item.extracted_data.stipend, item.extracted_data.funding_coverage].filter(Boolean).join(" · ") || "Not stated"} />
+          <div className="sm:col-span-2"><Detail label="Eligibility" value={data.eligibility ?? "Not stated"} /></div>
+          <Detail label="Funding" value={[data.funding, data.stipend, data.funding_coverage].filter(Boolean).join(" · ") || "Not stated"} />
           <div className="sm:col-span-2">
-            <Detail label="Requirements" value={[...item.extracted_data.requirements, ...item.extracted_data.language_requirements].join(" · ") || "Not stated"} />
+            <Detail label="Requirements" value={[...data.requirements, ...data.language_requirements].join(" · ") || "Not stated"} />
           </div>
-          {item.extracted_data.deadlines.length > 0 && (
+          {data.deadlines.length > 0 && (
             <div className="sm:col-span-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-[#777181]">Deadlines</p>
               <ul className="mt-1 space-y-1 text-sm text-[#514B5E]">
-                {item.extracted_data.deadlines.map((deadline, index) => (
+                {data.deadlines.map((deadline, index) => (
                   <li key={`${deadline.deadline_type}-${index}`}>
                     <span className="font-medium capitalize">{deadline.deadline_type}:</span> {deadline.original_text}
                     {deadline.normalized_date && ` · ${deadline.normalized_date}`}
@@ -166,11 +168,11 @@ function CandidateCard({
               </ul>
             </div>
           )}
-          <Detail label="Availability" value={item.extracted_data.status} />
-          <Detail label="Confidence" value={item.extracted_data.confidence === null ? "Unknown" : `${Math.round(item.extracted_data.confidence * 100)}%`} />
-          {item.extracted_data.missing_fields.length > 0 && (
+          <Detail label="Availability" value={data.status} />
+          <Detail label="Confidence" value={data.confidence === null ? "Unknown" : `${Math.round(data.confidence * 100)}%`} />
+          {data.missing_fields.length > 0 && (
             <p className="sm:col-span-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              Needs review: {item.extracted_data.missing_fields.join(", ")}
+              Needs review: {data.missing_fields.join(", ")}
             </p>
           )}
         </div>
@@ -211,7 +213,7 @@ function CandidateCard({
           {editError && <p role="alert" className="sm:col-span-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">{editError}</p>}
           <div className="sm:col-span-2 flex flex-wrap gap-2">
             <button type="button" disabled={saving || busy} onClick={() => void save()} className="min-h-10 rounded-xl bg-violet-700 px-4 text-sm font-semibold text-white disabled:opacity-50">{saving ? "Saving…" : "Save edits"}</button>
-            <button type="button" disabled={saving} onClick={() => { setEditing(false); setDraft(extractionDraft(item.extracted_data)); setRequirementsText(listText(item.extracted_data.requirements)); setLanguageRequirementsText(listText(item.extracted_data.language_requirements)); setDeadlinesText(item.extracted_data.deadlines.map((deadline) => `${deadline.deadline_type} | ${deadline.original_text}`).join("\n")); }} className="min-h-10 rounded-xl border border-[#DCD5E7] px-4 text-sm font-semibold text-[#514B5E] disabled:opacity-50">Cancel</button>
+            <button type="button" disabled={saving} onClick={() => { setEditing(false); setDraft(data); setRequirementsText(listText(data.requirements)); setLanguageRequirementsText(listText(data.language_requirements)); setDeadlinesText(data.deadlines.map((deadline) => `${deadline.deadline_type} | ${deadline.original_text}`).join("\n")); }} className="min-h-10 rounded-xl border border-[#DCD5E7] px-4 text-sm font-semibold text-[#514B5E] disabled:opacity-50">Cancel</button>
           </div>
         </div>
       )}
@@ -229,7 +231,7 @@ function CandidateCard({
 
       {websiteUrl && (
         <div className="mt-4">
-          <a href={websiteUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white transition hover:bg-violet-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200">
+          <a href={websiteUrl} target="_blank" rel="noopener noreferrer" className="ly-listing-link inline-flex min-h-10 items-center rounded-lg px-4 text-sm font-semibold text-white transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200">
             Open opportunity website <span className="ml-2" aria-hidden="true">↗</span>
           </a>
         </div>
@@ -369,12 +371,12 @@ export default function Opportunities() {
       <GlobalOpportunityExplorer opportunities={opportunities} />
 
       <section aria-labelledby="listings-heading" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#E9E5EF] pb-3">
           <div>
             <h2 id="listings-heading" className="text-xl font-semibold text-[#211D2B]">Opportunity listings</h2>
             <p className="mt-1 text-sm text-[#777181]">Saved listings from your sources and past posts. Open the source, review the details, then approve a listing to add it to your tracker and map.</p>
           </div>
-          <span className="rounded-full bg-[#F4F1F8] px-3 py-1 text-xs font-semibold text-[#6E697B]">{savedCandidates.length} listings</span>
+          <span className="rounded-full border border-[#E8E2F1] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#655C75] shadow-[0_1px_2px_rgba(33,24,54,0.035)]">{savedCandidates.length} listings</span>
         </div>
         {isLoading ? <p role="status" className="text-sm text-[#777181]">Loading opportunity listings…</p> : savedCandidates.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-[#DCD5E7] bg-white p-5 text-sm text-[#777181]">No saved listings are waiting for review.</p>
@@ -448,7 +450,7 @@ export default function Opportunities() {
                           <Link to={"/candidate?opportunity_id=" + opportunity.id} className="inline-flex min-h-9 items-center rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-100">
                             Assess readiness
                           </Link>
-                          {websiteUrl && <a href={websiteUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-9 items-center rounded-lg bg-violet-700 px-3 text-xs font-semibold text-white hover:bg-violet-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200">
+                          {websiteUrl && <a href={websiteUrl} target="_blank" rel="noopener noreferrer" className="ly-listing-link inline-flex min-h-9 items-center rounded-lg px-3 text-xs font-semibold text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200">
                             Open opportunity website <span className="ml-1" aria-hidden="true">↗</span>
                           </a>}
                         </div>

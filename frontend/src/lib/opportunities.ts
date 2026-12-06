@@ -1,3 +1,5 @@
+import type { OpportunityExtractedData, OpportunityExtractedDeadline } from "./contracts";
+
 export const OPPORTUNITY_CATEGORIES = [
   { id: "internships", label: "Internships" },
   { id: "fellowships", label: "Fellowships" },
@@ -10,6 +12,43 @@ export const OPPORTUNITY_CATEGORIES = [
 ] as const;
 
 export type OpportunityCategoryId = typeof OPPORTUNITY_CATEGORIES[number]["id"];
+
+export function normalizeOpportunityExtractedData(data: OpportunityExtractedData): OpportunityExtractedData {
+  const record = data as OpportunityExtractedData & Record<string, unknown>;
+  const stringList = (value: unknown): string[] => Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
+    : [];
+  const deadlineTypes = ["application", "scholarship", "admission", "funding", "registration", "event", "interview", "other"] as const;
+  const precisions = ["date", "date_time", "month", "unknown"] as const;
+  const states = ["exact", "approximate", "ambiguous", "rolling", "unknown", "expired"] as const;
+  const verificationStatuses = ["unverified", "pending", "verified", "conflicting"] as const;
+  const deadlines: OpportunityExtractedDeadline[] = Array.isArray(record.deadlines)
+    ? record.deadlines.flatMap((value) => {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
+      const entry = value as unknown as Record<string, unknown>;
+      if (typeof entry.original_text !== "string") return [];
+      return [{
+        deadline_type: deadlineTypes.includes(entry.deadline_type as typeof deadlineTypes[number]) ? entry.deadline_type as typeof deadlineTypes[number] : "other",
+        original_text: entry.original_text,
+        normalized_date: typeof entry.normalized_date === "string" ? entry.normalized_date : null,
+        normalized_at: typeof entry.normalized_at === "string" ? entry.normalized_at : null,
+        timezone: typeof entry.timezone === "string" ? entry.timezone : null,
+        precision: precisions.includes(entry.precision as typeof precisions[number]) ? entry.precision as typeof precisions[number] : "unknown",
+        confidence: typeof entry.confidence === "number" ? entry.confidence : null,
+        state: states.includes(entry.state as typeof states[number]) ? entry.state as typeof states[number] : "unknown",
+        verification_status: verificationStatuses.includes(entry.verification_status as typeof verificationStatuses[number]) ? entry.verification_status as typeof verificationStatuses[number] : "unverified",
+      }];
+    })
+    : [];
+
+  return {
+    ...record,
+    requirements: stringList(record.requirements),
+    language_requirements: stringList(record.language_requirements),
+    missing_fields: stringList(record.missing_fields),
+    deadlines,
+  };
+}
 
 export function safeExternalOpportunityUrl(value: string | null | undefined): string | null {
   if (!value) return null;

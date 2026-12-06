@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { OPPORTUNITY_CATEGORIES, candidateTitleForReview, candidateStatusLabel, safeExternalOpportunityUrl } from "./opportunities.ts";
+import type { OpportunityExtractedData } from "./contracts.ts";
+import { OPPORTUNITY_CATEGORIES, candidateTitleForReview, candidateStatusLabel, normalizeOpportunityExtractedData, safeExternalOpportunityUrl } from "./opportunities.ts";
 
 const frontendRoot = new URL("../../", import.meta.url);
 
@@ -38,6 +39,21 @@ test("website buttons accept only credential-free HTTP or HTTPS links", () => {
   assert.equal(safeExternalOpportunityUrl("javascript:alert(1)"), null);
   assert.equal(safeExternalOpportunityUrl("https://user:pass@example.org/"), null);
   assert.equal(safeExternalOpportunityUrl(null), null);
+});
+
+test("legacy sparse extraction payloads normalize missing arrays for safe listing rendering", () => {
+  const sparse = normalizeOpportunityExtractedData({ schema_version: "1.0" } as OpportunityExtractedData);
+  assert.deepEqual(sparse.requirements, []);
+  assert.deepEqual(sparse.language_requirements, []);
+  assert.deepEqual(sparse.missing_fields, []);
+  assert.deepEqual(sparse.deadlines, []);
+
+  const partialDeadline = normalizeOpportunityExtractedData({
+    schema_version: "1.0",
+    deadlines: [{ original_text: "Apply by 6 January" }],
+  } as unknown as OpportunityExtractedData);
+  assert.equal(partialDeadline.deadlines[0]?.deadline_type, "other");
+  assert.equal(partialDeadline.deadlines[0]?.verification_status, "unverified");
 });
 
 test("opportunities page and API keep paste intake accessible and non-fetching", async () => {
@@ -77,6 +93,17 @@ test("saved intake candidates appear as listings with details, source links, and
   assert.match(page, /api\.promoteOpportunityItem/);
   assert.match(page, /safeExternalOpportunityUrl\(opportunity\.application_url\)/);
   assert.match(page, /target="_blank" rel="noopener noreferrer"/);
+});
+
+test("shared app shell keeps LiveYours violet-blue styling with reduced-motion support", async () => {
+  const layout = await readFile(new URL("src/components/layout/Layout.tsx", frontendRoot), "utf8");
+  const styles = await readFile(new URL("src/index.css", frontendRoot), "utf8");
+  assert.match(layout, /ly-app-shell/);
+  assert.match(layout, /ly-nav-link-active/);
+  assert.match(styles, /--ly-violet:/);
+  assert.match(styles, /--ly-blue:/);
+  assert.match(styles, /--ly-brand-gradient:/);
+  assert.match(styles, /prefers-reduced-motion: reduce/);
 });
 
 test("source registry has a separate route and keeps manual links un-fetched", async () => {
