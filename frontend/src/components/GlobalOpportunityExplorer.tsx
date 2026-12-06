@@ -27,7 +27,7 @@ export default function GlobalOpportunityExplorer({ opportunities }: Props) {
   const selectedPoint = cityPoints.find((point) => point.key === selectedCityKey);
 
   return (
-    <section aria-labelledby="world-map-heading" className="space-y-5 rounded-3xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-6">
+    <section aria-labelledby="world-map-heading" className="space-y-5 rounded-3xl border border-[#EAE5F2] bg-white p-4 shadow-[0_18px_50px_rgba(55,40,89,0.06)] sm:p-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Worldwide discovery</p>
@@ -41,7 +41,7 @@ export default function GlobalOpportunityExplorer({ opportunities }: Props) {
         </label>
       </div>
 
-      <fieldset className="rounded-xl border border-[#EAE5F2] bg-[#FCFBFE] p-3 sm:p-4">
+      <fieldset className="rounded-2xl border border-[#EAE5F2] bg-[#FBFAFD] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <legend className="text-sm font-semibold text-[#342E40]">Choose opportunity types</legend>
           <div className="flex gap-2">
@@ -51,7 +51,7 @@ export default function GlobalOpportunityExplorer({ opportunities }: Props) {
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {OPPORTUNITY_CATEGORIES.map((category) => (
-            <label key={category.id} className="flex min-h-10 items-center gap-2 rounded-lg bg-white px-2 text-sm text-[#393443]">
+            <label key={category.id} className="flex min-h-10 items-center gap-2 rounded-xl border border-transparent bg-white px-2.5 text-sm text-[#393443] transition-colors hover:border-violet-100 hover:bg-violet-50/50 motion-reduce:transition-none">
               <input type="checkbox" checked={selectedKinds.has(category.id)} onChange={(event) => setSelectedKinds((current) => {
                 const next = new Set(current);
                 if (event.target.checked) next.add(category.id); else next.delete(category.id);
@@ -64,7 +64,7 @@ export default function GlobalOpportunityExplorer({ opportunities }: Props) {
       </fieldset>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(18rem,0.8fr)]">
-        <div className="overflow-hidden rounded-2xl border border-[#EAE5F2] bg-[#F7F4FB]">
+        <div className="overflow-hidden rounded-3xl border border-[#EAE5F2] bg-[#F7F4FB] shadow-[0_12px_32px_rgba(55,40,89,0.06)]">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EAE5F2] bg-white/90 px-3 py-2.5 sm:px-4">
             <div className="flex items-center gap-2 text-sm font-semibold text-[#342E40]"><MapPin size={16} className="text-violet-700" aria-hidden="true" /> Interactive world map</div>
             <div className="flex items-center gap-1">

@@ -263,8 +263,9 @@ export default function Opportunities() {
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [text, setText] = useState("");
-  const [sourceUrl, setSourceUrl] = useState("");
+  const [sourceUrl, setSourceUrl] = useState(() => new URLSearchParams(window.location.search).get("source_url") ?? "");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
   const [busyId, setBusyId] = useState<number | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
@@ -369,7 +370,7 @@ export default function Opportunities() {
           <h1 className="text-3xl font-bold tracking-tight text-[#211D2B]">Opportunities</h1>
           <p className="max-w-2xl text-sm leading-6 text-[#777181]">Paste announcements, review extracted facts, then approve and add them to your tracker.</p>
         </div>
-        <Link to="/sources" className="inline-flex min-h-11 items-center rounded-xl border border-[#DCD5E7] px-4 text-sm font-semibold text-violet-800 hover:bg-violet-50">Manage sources</Link>
+        <Link to="/sources" className="inline-flex min-h-11 items-center rounded-xl bg-violet-700 px-4 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(109,40,217,0.18)] transition hover:-translate-y-0.5 hover:bg-violet-800 hover:shadow-[0_10px_24px_rgba(109,40,217,0.22)] active:translate-y-0 active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none">Manage sources</Link>
       </header>
 
       <GlobalOpportunityExplorer opportunities={opportunities} />

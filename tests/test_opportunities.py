@@ -618,6 +618,44 @@ class OpportunityProcessingApiTests(unittest.TestCase):
     def test_review_routes_share_the_canonical_opportunity_categories(self):
         self.assertEqual(live.CATEGORY_SECTIONS, CATEGORY_SECTIONS)
 
+    def test_promoted_item_replay_backfills_only_a_confirmed_known_city_pin(self):
+        class ReplayStore:
+            def __init__(self):
+                self.opportunity = {"location_city": "Copenhagen", "country": "Denmark", "location_latitude": None, "location_longitude": None}
+                self.queries = []
+
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def cursor(self): return ReplayCursor(self)
+
+        class ReplayCursor:
+            def __init__(self, store): self.store = store; self.one = None
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def execute(self, query, params=None):
+                normalized = " ".join(query.lower().split())
+                self.store.queries.append(normalized)
+                if normalized.startswith("select id, extracted_data, original_excerpt"):
+                    self.one = {"id": 1, "extracted_data": {"title": "Security role", "city": "Copenhagen", "country": "Denmark"}, "original_excerpt": "Location: Copenhagen, Denmark", "processing_status": "promoted", "resulting_opportunity_id": 42}
+                elif normalized.startswith("select location_city, country, location_latitude"):
+                    self.one = self.store.opportunity.copy()
+                elif normalized.startswith("update opportunities set location_latitude"):
+                    latitude, longitude, _opportunity_id = params
+                    self.store.opportunity.update({"location_latitude": latitude, "location_longitude": longitude})
+                    self.one = None
+                else:
+                    raise AssertionError(f"Unexpected SQL in replay test: {normalized}")
+            def fetchone(self): return self.one
+
+        store = ReplayStore()
+        with patch.object(live, "get_db", return_value=store):
+            response = self.client.post("/api/ingestion-items/1/promote", headers={"Origin": "http://localhost"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json["replayed"])
+        self.assertEqual(store.opportunity["location_latitude"], 55.6867243)
+        self.assertEqual(store.opportunity["location_longitude"], 12.5700724)
+        self.assertFalse(any(query.startswith("insert into opportunities") for query in store.queries))
+
     def valid_completion(self, provider="ollama", model="qwen3:4b"):
         data = {
             "schema_version": "1.1", "title": "Secure Systems PhD", "category_id": "phd",

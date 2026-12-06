@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -5,6 +6,35 @@ from liveyours.opportunity_geocoding import geocode_explicit_city
 
 
 class OpportunityGeocodingTests(unittest.TestCase):
+    @patch("liveyours.opportunity_geocoding.requests.get")
+    def test_known_danish_city_centres_are_resolved_without_network_access(self, get):
+        self.assertEqual(geocode_explicit_city("Copenhagen", "Denmark"), {
+            "latitude": 55.6867243, "longitude": 12.5700724,
+        })
+        self.assertEqual(geocode_explicit_city("Kgs. Lyngby", "Denmark"), {
+            "latitude": 55.7718649, "longitude": 12.5051413,
+        })
+        get.assert_not_called()
+
+    @patch("liveyours.opportunity_geocoding.known_city_coordinates", return_value=None)
+    @patch("liveyours.opportunity_geocoding.requests.get")
+    def test_accepts_verified_danish_city_exonyms_from_the_city_geocoder(self, get, _known):
+        cases = (
+            ("Copenhagen", "København", 55.6867243, 12.5700724),
+            ("Kgs. Lyngby", "Kongens Lyngby", 55.7718649, 12.5051413),
+        )
+        for requested, returned, latitude, longitude in cases:
+            with self.subTest(requested=requested):
+                response = Mock(status_code=200)
+                response.iter_content.return_value = [json.dumps([{
+                    "lat": str(latitude), "lon": str(longitude), "type": "city",
+                    "address": {"city": returned, "country": "Denmark"},
+                }]).encode()]
+                get.return_value = response
+                self.assertEqual(geocode_explicit_city(requested, "Denmark"), {
+                    "latitude": latitude, "longitude": longitude,
+                })
+
     @patch("liveyours.opportunity_geocoding.requests.get")
     def test_returns_coordinates_only_for_matching_city_and_country(self, get):
         response = Mock(status_code=200)

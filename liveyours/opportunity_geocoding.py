@@ -15,6 +15,16 @@ USER_AGENT = "LiveYours/1.0 (https://github.com/yessinemahdi07/liveyours)"
 MAX_RESPONSE_BYTES = 64 * 1024
 _CITY_TYPES = {"city", "town", "village", "municipality"}
 _MAX_CITY_RESULT_SPREAD_KM = 5
+_CITY_NAME_EQUIVALENTS = {
+    ("copenhagen", "denmark"): {"copenhagen", "kobenhavn", "københavn"},
+    ("kgs. lyngby", "denmark"): {"kgs. lyngby", "kongens lyngby"},
+}
+_PREVERIFIED_CITY_COORDINATES = {
+    ("copenhagen", "denmark"): (55.6867243, 12.5700724),
+    ("københavn", "denmark"): (55.6867243, 12.5700724),
+    ("kgs. lyngby", "denmark"): (55.7718649, 12.5051413),
+    ("kongens lyngby", "denmark"): (55.7718649, 12.5051413),
+}
 
 
 def _key(value: object) -> str:
@@ -27,6 +37,9 @@ def geocode_explicit_city(city: str, country: str) -> dict[str, float] | None:
     city, country = str(city or "").strip(), str(country or "").strip()
     if not city or not country or len(city) > 100 or len(country) > 100:
         return None
+    known = known_city_coordinates(city, country)
+    if known:
+        return known
     endpoint = os.environ.get("OPPORTUNITY_GEOCODER_URL", NOMINATIM_SEARCH_URL).strip()
     try:
         parsed = urlsplit(endpoint)
@@ -68,6 +81,9 @@ def geocode_explicit_city(city: str, country: str) -> dict[str, float] | None:
             response.close()
 
     expected_city, expected_country = _key(city), _key(country)
+    accepted_city_names = _CITY_NAME_EQUIVALENTS.get(
+        (expected_city, expected_country), {expected_city}
+    )
     matches: list[tuple[float, float]] = []
     for result in results if isinstance(results, list) else []:
         if not isinstance(result, dict) or (result.get("addresstype") not in _CITY_TYPES and result.get("type") not in _CITY_TYPES):
@@ -76,7 +92,7 @@ def geocode_explicit_city(city: str, country: str) -> dict[str, float] | None:
         if not isinstance(address, dict):
             continue
         result_city = next((address.get(key) for key in ("city", "town", "village", "municipality") if address.get(key)), "")
-        if _key(result_city) != expected_city or _key(address.get("country")) != expected_country:
+        if _key(result_city) not in accepted_city_names or _key(address.get("country")) != expected_country:
             continue
         try:
             latitude, longitude = float(result["lat"]), float(result["lon"])
@@ -90,6 +106,14 @@ def geocode_explicit_city(city: str, country: str) -> dict[str, float] | None:
     # Nominatim may return several geometries for one city; preserve its best-ranked result.
     latitude, longitude = matches[0]
     return {"latitude": latitude, "longitude": longitude}
+
+
+def known_city_coordinates(city: str, country: str) -> dict[str, float] | None:
+    """Return reviewed city-centre coordinates for stable, verified aliases."""
+    coordinates = _PREVERIFIED_CITY_COORDINATES.get((_key(city), _key(country)))
+    if not coordinates:
+        return None
+    return {"latitude": coordinates[0], "longitude": coordinates[1]}
 
 
 def _distance_km(first: tuple[float, float], second: tuple[float, float]) -> float:

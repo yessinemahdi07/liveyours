@@ -72,8 +72,10 @@ test("source registry has a separate route and keeps manual links un-fetched", a
   assert.match(sources, /border-\[#EAE5F2\]/);
   assert.match(sources, /getOpportunitySourceRuns/);
   assert.match(page, /to="\/sources"/);
+  assert.match(sources, /new URLSearchParams\(\{ source_url: source\.source_url \}\)/);
   assert.match(app, /path="\/sources"/);
   assert.doesNotMatch(page, /getOpportunitySources/);
+  assert.match(page, /new URLSearchParams\(window\.location\.search\)\.get\("source_url"\)/);
   assert.match(page, /Assess readiness/);
   const candidate = await readFile(new URL("src/pages/Candidate.tsx", frontendRoot), "utf8");
   assert.match(candidate, /opportunity_id/);
@@ -115,4 +117,13 @@ test("world map exposes opportunity-kind checkboxes and filters pins by selected
   assert.match(explorer, /type="checkbox"/);
   assert.match(explorer, /selectedKinds/);
   assert.match(explorer, /buildCityPoints\(kindFilteredOpportunities\)/);
+});
+
+test("source registry has quick search and type filters for its long list", async () => {
+  const page = await readFile(new URL("src/pages/Sources.tsx", frontendRoot), "utf8");
+  assert.match(page, /aria-label="Search registered sources"/);
+  assert.match(page, /All sources/);
+  assert.match(page, /Feeds/);
+  assert.match(page, /Manual links/);
+  assert.match(page, /filteredSources/);
 });

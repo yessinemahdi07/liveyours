@@ -43,7 +43,7 @@ from liveyours.opportunity_processing import (
     validate_extracted_opportunity,
     city_is_explicit,
 )
-from liveyours.opportunity_geocoding import geocode_explicit_city
+from liveyours.opportunity_geocoding import geocode_explicit_city, known_city_coordinates
 from liveyours.candidate_intelligence import (
     build_roadmap,
     estimate_competitiveness,
@@ -1713,6 +1713,26 @@ def promote_opportunity_ingestion_item(item_id):
             if not item:
                 return jsonify({"error": "Opportunity candidate not found."}), 404
             if item["processing_status"] == "promoted" and item["resulting_opportunity_id"]:
+                cur.execute(
+                    """SELECT location_city, country, location_latitude, location_longitude
+                       FROM opportunities WHERE id = %s FOR UPDATE""",
+                    (item["resulting_opportunity_id"],),
+                )
+                opportunity = cur.fetchone()
+                if opportunity and (opportunity.get("location_latitude") is None or opportunity.get("location_longitude") is None):
+                    data = item["extracted_data"] or {}
+                    if isinstance(data, str):
+                        data = json.loads(data)
+                    city, country = data.get("city"), data.get("country")
+                    if city_is_explicit(city, country, item.get("original_excerpt", "")):
+                        location = known_city_coordinates(city, country)
+                        if location:
+                            cur.execute(
+                                """UPDATE opportunities SET location_latitude = %s,
+                                   location_longitude = %s, location_geocoded_at = CURRENT_TIMESTAMP
+                                   WHERE id = %s AND (location_latitude IS NULL OR location_longitude IS NULL)""",
+                                (location["latitude"], location["longitude"], item["resulting_opportunity_id"]),
+                            )
                 return jsonify({"opportunity_id": item["resulting_opportunity_id"], "replayed": True}), 200
             if item["processing_status"] != "approved":
                 return jsonify({"error": "Approve this candidate before promoting it."}), 409
