@@ -52,6 +52,18 @@ test("opportunities page and API keep paste intake accessible and non-fetching",
   assert.doesNotMatch(page, /<a\b[^>]*href=\{url\}/i);
 });
 
+test("saved intake candidates are discoverable as review cards with their available facts", async () => {
+  const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
+  assert.match(page, /Saved opportunities/);
+  assert.match(page, /savedCandidates/);
+  assert.match(page, /candidate_description/);
+  assert.match(page, /opportunity_type/);
+  assert.match(page, /data\.city/);
+  assert.match(page, /Location not confirmed/);
+  assert.match(page, /Open review/);
+  assert.match(page, /\["promoted", "rejected", "duplicate"\]/);
+});
+
 test("source registry has a separate route and keeps manual links un-fetched", async () => {
   const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
   const sources = await readFile(new URL("src/pages/Sources.tsx", frontendRoot), "utf8");

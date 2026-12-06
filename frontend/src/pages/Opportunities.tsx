@@ -22,7 +22,7 @@ function newIdempotencyKey(): string {
 function blankExtraction(): OpportunityExtractedData {
   return {
     schema_version: "1.0", title: null, category_id: null, opportunity_type: null, level: null,
-    field: null, funding: null, stipend: null, funding_coverage: null, country: null,
+    field: null, funding: null, stipend: null, funding_coverage: null, country: null, city: null,
     host_institution: null, eligibility: null, requirements: [], language_requirements: [],
     application_deadline: null, admission_deadline: null, funding_deadline: null,
     registration_deadline: null, deadlines: [], application_url: null, source_post_url: null,
@@ -181,6 +181,7 @@ function CandidateCard({
           <TextField label="Level" value={draft.level ?? ""} onChange={(value) => setField("level", value || null)} />
           <TextField label="Field" value={draft.field ?? ""} onChange={(value) => setField("field", value || null)} />
           <TextField label="Country" value={draft.country ?? ""} onChange={(value) => setField("country", value || null)} />
+          <TextField label="City (only when stated by the source)" value={draft.city ?? ""} onChange={(value) => setField("city", value || null)} />
           <TextField label="Host institution" value={draft.host_institution ?? ""} onChange={(value) => setField("host_institution", value || null)} />
           <TextField label="Funding" value={draft.funding ?? ""} onChange={(value) => setField("funding", value || null)} />
           <TextField label="Stipend" value={draft.stipend ?? ""} onChange={(value) => setField("stipend", value || null)} />
@@ -292,6 +293,8 @@ export default function Opportunities() {
   }, [refreshData]);
 
   const selectedBatch = batches.find((candidate) => candidate.batch.id === selectedBatchId) ?? null;
+  const savedCandidates = batches.flatMap((batch) => batch.items.map((item) => ({ batchId: batch.batch.id, item })))
+    .filter(({ item }) => !["promoted", "rejected", "duplicate"].includes(item.processing_status));
   const updateBatch = async (batchId: number) => {
     const result = await api.getOpportunityIngestionBatch(batchId);
     setBatches((current) => [result, ...current.filter((candidate) => candidate.batch.id !== batchId)]);
@@ -374,6 +377,48 @@ export default function Opportunities() {
       </header>
 
       <GlobalOpportunityExplorer opportunities={opportunities} />
+
+      <section aria-labelledby="saved-opportunities-heading" className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 id="saved-opportunities-heading" className="text-xl font-semibold text-[#211D2B]">Saved opportunities</h2>
+            <p className="mt-1 text-sm text-[#777181]">Listings saved from your past batches, with the facts available so far. Review them before adding them to the tracker.</p>
+          </div>
+          <span className="rounded-full bg-[#F4F1F8] px-3 py-1 text-xs font-semibold text-[#6E697B]">{savedCandidates.length} to review</span>
+        </div>
+        {savedCandidates.length === 0 ? (
+          <p className="rounded-2xl border border-dashed border-[#DCD5E7] bg-white p-5 text-sm text-[#777181]">No saved listings are waiting for review.</p>
+        ) : (
+          <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {savedCandidates.map(({ batchId, item }) => {
+              const data = item.extracted_data;
+              const title = candidateTitleForReview(data.title ?? item.candidate_title);
+              const categoryLabel = OPPORTUNITY_CATEGORIES.find((category) => category.id === (data.category_id ?? item.candidate_classification))?.label;
+              const opportunityType = [data.opportunity_type, data.level].filter(Boolean).join(" · ") || categoryLabel || "Type not classified";
+              const location = [data.city, data.country].filter(Boolean).join(", ") || "Location not confirmed";
+              const description = data.description || item.candidate_description || item.original_excerpt;
+              return (
+                <li key={item.id} className="flex min-w-0 flex-col rounded-2xl border border-[#EAE5F2] bg-white p-4 shadow-sm">
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="min-w-0 text-sm font-semibold leading-5 text-[#342E40]">{title}</h3>
+                    <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">{candidateStatusLabel(item.processing_status)}</span>
+                  </div>
+                  <p className="mt-3 text-xs leading-5 text-[#514B5E] line-clamp-4">{description || "Description not available yet."}</p>
+                  <dl className="mt-3 grid gap-2 border-t border-[#F0EDF4] pt-3 text-xs sm:grid-cols-2">
+                    <div><dt className="font-semibold text-[#777181]">Location</dt><dd className="mt-0.5 text-[#342E40]">{location}</dd></div>
+                    <div><dt className="font-semibold text-[#777181]">Type</dt><dd className="mt-0.5 text-[#342E40]">{opportunityType}</dd></div>
+                    {data.host_institution && <div className="sm:col-span-2"><dt className="font-semibold text-[#777181]">Organization</dt><dd className="mt-0.5 text-[#342E40]">{data.host_institution}</dd></div>}
+                  </dl>
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
+                    <span className="text-[11px] text-[#777181]">Batch {batchId} · candidate {item.id}</span>
+                    <button type="button" onClick={() => { setSelectedBatchId(batchId); document.getElementById("review-heading")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} className="min-h-9 rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 transition hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-100">Open review</button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       <section aria-labelledby="paste-heading" className="rounded-3xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-6">
         <div className="mb-4">

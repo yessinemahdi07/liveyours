@@ -347,6 +347,26 @@ class OpportunityApiBoundaryTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 401, path)
         get_db.assert_not_called()
 
+    def test_recent_ingestion_history_includes_older_saved_batches(self):
+        self.authenticated()
+        cursor = MagicMock()
+        cursor.fetchall.side_effect = [[{"id": 1}], [{"id": 9, "candidate_title": "Older saved candidate"}]]
+        cursor.fetchone.return_value = {
+            "id": 1, "supplied_source_url": None, "processing_status": "completed",
+            "total_detected_items": 1, "successful_items": 1, "failed_items": 0,
+            "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z",
+        }
+        cursor_context = MagicMock()
+        cursor_context.__enter__.return_value = cursor
+        connection = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value = cursor_context
+        with patch.object(live, "get_db", return_value=connection):
+            response = self.client.get("/api/ingestion-batches")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["batches"][0]["items"][0]["candidate_title"], "Older saved candidate")
+        self.assertIn("LIMIT 100", cursor.execute.call_args_list[0].args[0])
+
     def test_opportunity_api_returns_persisted_city_coordinates(self):
         self.authenticated()
         row = {

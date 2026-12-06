@@ -1572,7 +1572,9 @@ def list_opportunity_ingestion_batches():
     try:
         with get_db() as conn:
             with conn.cursor() as cur:
-                cur.execute("SELECT id FROM opportunity_ingestion_batches ORDER BY created_at DESC LIMIT 20")
+                # Keep older saved candidates discoverable on the Opportunities page.
+                # The UI renders all non-finalized candidates as compact summary cards.
+                cur.execute("SELECT id FROM opportunity_ingestion_batches ORDER BY created_at DESC LIMIT 100")
                 batch_ids = [row["id"] if isinstance(row, dict) else row[0] for row in cur.fetchall()]
                 results = [
                     {**result, "replayed": False}

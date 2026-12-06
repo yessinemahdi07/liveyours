@@ -225,6 +225,7 @@ export interface OpportunityExtractedData {
   stipend: string | null;
   funding_coverage: string | null;
   country: string | null;
+  city?: string | null;
   host_institution: string | null;
   eligibility: string | null;
   requirements: string[];
