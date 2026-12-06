@@ -11,6 +11,17 @@ export const OPPORTUNITY_CATEGORIES = [
 
 export type OpportunityCategoryId = typeof OPPORTUNITY_CATEGORIES[number]["id"];
 
+export function safeExternalOpportunityUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 export function candidateTitleForReview(title: string | null): string {
   return title?.trim() || "Untitled opportunity — review needed";
 }

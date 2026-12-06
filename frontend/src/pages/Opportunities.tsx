@@ -13,6 +13,7 @@ import {
   candidateStatusLabel,
   candidateTitleForReview,
   OPPORTUNITY_CATEGORIES,
+  safeExternalOpportunityUrl,
 } from "../lib/opportunities";
 
 function newIdempotencyKey(): string {
@@ -54,9 +55,10 @@ function DeadlineSummary({ opportunity }: { opportunity: CanonicalOpportunity })
 }
 
 function CandidateCard({
-  item, busy, duplicate, onProcess, onSave, onApprove, onReject, onPromote, onMerge,
+  item, sourceUrl, busy, duplicate, onProcess, onSave, onApprove, onReject, onPromote, onMerge,
 }: {
   item: OpportunityIngestionItem;
+  sourceUrl: string | null;
   busy: boolean;
   duplicate?: CanonicalOpportunity;
   onProcess: () => void;
@@ -116,12 +118,21 @@ function CandidateCard({
   const canReview = ["processed", "needs_correction", "pending_review"].includes(item.processing_status);
   const canApprove = ["processed", "needs_correction"].includes(item.processing_status);
   const canReject = !["processing", "promoted", "duplicate", "rejected"].includes(item.processing_status);
+  const category = OPPORTUNITY_CATEGORIES.find((entry) => entry.id === item.extracted_data.category_id)
+    ?? OPPORTUNITY_CATEGORIES.find((entry) => entry.id === item.candidate_classification);
+  const location = [item.extracted_data.city, item.extracted_data.country].filter(Boolean).join(", ") || "Location not confirmed";
+  const opportunityType = [item.extracted_data.opportunity_type, item.extracted_data.level].filter(Boolean).join(" · ") || category?.label || "Type not classified";
+  const description = item.extracted_data.description || item.candidate_description || item.original_excerpt;
+  const websiteUrl = safeExternalOpportunityUrl(item.extracted_data.application_url)
+    ?? safeExternalOpportunityUrl(item.extracted_data.source_post_url)
+    ?? safeExternalOpportunityUrl(sourceUrl)
+    ?? item.associated_urls.map(safeExternalOpportunityUrl).find(Boolean)
+    ?? null;
 
   return (
-    <li className="rounded-2xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-5">
+    <li className="flex min-w-0 flex-col rounded-2xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-semibold text-[#777181]">Candidate {item.id}</p>
           <h3 className="mt-1 font-semibold text-[#211D2B]">{candidateTitleForReview(item.extracted_data.title ?? item.candidate_title)}</h3>
         </div>
         <span className="rounded-full bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-800">
@@ -129,18 +140,15 @@ function CandidateCard({
         </span>
       </div>
 
-      {item.extracted_data.title && !editing && (
+      {!editing && (
         <div className="mt-4 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-          <Detail label="Category" value={OPPORTUNITY_CATEGORIES.find((category) => category.id === item.extracted_data.category_id)?.label ?? "Not set"} />
-          <Detail label="Type / level" value={[item.extracted_data.opportunity_type, item.extracted_data.level].filter(Boolean).join(" · ") || "Not stated"} />
-          <Detail label="Country / host" value={[item.extracted_data.country, item.extracted_data.host_institution].filter(Boolean).join(" · ") || "Not stated"} />
+          <Detail label="Location" value={location} />
+          <Detail label="Type" value={opportunityType} />
+          {category && <Detail label="Category" value={category.label} />}
+          <Detail label="Institution / employer" value={item.extracted_data.host_institution || "Not stated"} />
+          <div className="sm:col-span-2"><Detail label="Description" value={description || "Description not available yet."} /></div>
+          <div className="sm:col-span-2"><Detail label="Eligibility" value={item.extracted_data.eligibility ?? "Not stated"} /></div>
           <Detail label="Funding" value={[item.extracted_data.funding, item.extracted_data.stipend, item.extracted_data.funding_coverage].filter(Boolean).join(" · ") || "Not stated"} />
-          <div className="sm:col-span-2">
-            <Detail label="Description" value={item.extracted_data.description ?? "Not stated"} />
-          </div>
-          <div className="sm:col-span-2">
-            <Detail label="Eligibility" value={item.extracted_data.eligibility ?? "Not stated"} />
-          </div>
           <div className="sm:col-span-2">
             <Detail label="Requirements" value={[...item.extracted_data.requirements, ...item.extracted_data.language_requirements].join(" · ") || "Not stated"} />
           </div>
@@ -219,6 +227,14 @@ function CandidateCard({
         {item.provider_name && <p className="text-xs text-[#777181]">Processed by {item.provider_name} · {item.model_name ?? "model unknown"} · {item.processing_attempts} attempt{item.processing_attempts === 1 ? "" : "s"}</p>}
       </div>
 
+      {websiteUrl && (
+        <div className="mt-4">
+          <a href={websiteUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white transition hover:bg-violet-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200">
+            Open opportunity website <span className="ml-2" aria-hidden="true">↗</span>
+          </a>
+        </div>
+      )}
+
       {item.associated_urls.length > 0 && (
         <div className="mt-3">
           <p className="text-xs font-semibold text-[#777181]">Source references</p>
@@ -231,7 +247,7 @@ function CandidateCard({
       </details>
 
       {!editing && <div className="mt-4 flex flex-wrap gap-2">
-        {canProcess && <ActionButton disabled={actionsLocked} onClick={onProcess}>{item.processing_status === "failed" || item.processing_status === "needs_correction" ? "Process again" : "Process candidate"}</ActionButton>}
+        {canProcess && <ActionButton disabled={actionsLocked} onClick={onProcess}>{item.processing_status === "failed" || item.processing_status === "needs_correction" ? "Re-extract details" : "Extract listing details"}</ActionButton>}
         {canReview && <ActionButton disabled={actionsLocked} onClick={() => setEditing(true)}>Edit details</ActionButton>}
         {canApprove && <ActionButton disabled={actionsLocked} onClick={onApprove}>Approve</ActionButton>}
         {item.processing_status === "approved" && <ActionButton disabled={actionsLocked} onClick={onPromote}>Add to opportunities</ActionButton>}
@@ -261,7 +277,6 @@ export default function Opportunities() {
   const [categories, setCategories] = useState<OpportunityCategory[]>([]);
   const [opportunities, setOpportunities] = useState<CanonicalOpportunity[]>([]);
   const [batches, setBatches] = useState<OpportunityIngestionResponse[]>([]);
-  const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [text, setText] = useState("");
   const [sourceUrl, setSourceUrl] = useState(() => new URLSearchParams(window.location.search).get("source_url") ?? "");
@@ -292,9 +307,9 @@ export default function Opportunities() {
     return () => { active = false; };
   }, [refreshData]);
 
-  const selectedBatch = batches.find((candidate) => candidate.batch.id === selectedBatchId) ?? null;
-  const savedCandidates = batches.flatMap((batch) => batch.items.map((item) => ({ batchId: batch.batch.id, item })))
+  const savedCandidates = batches.flatMap((batch) => batch.items.map((item) => ({ batchId: batch.batch.id, batchCreatedAt: batch.batch.created_at, sourceUrl: batch.batch.supplied_source_url, item })))
     .filter(({ item }) => !["promoted", "rejected", "duplicate"].includes(item.processing_status));
+  savedCandidates.sort((left, right) => Date.parse(right.batchCreatedAt) - Date.parse(left.batchCreatedAt) || right.item.id - left.item.id);
   const updateBatch = async (batchId: number) => {
     const result = await api.getOpportunityIngestionBatch(batchId);
     setBatches((current) => [result, ...current.filter((candidate) => candidate.batch.id !== batchId)]);
@@ -313,7 +328,6 @@ export default function Opportunities() {
       const result = await api.createOpportunityIngestionBatch(text, sourceUrl, pendingRequest.current.key);
       pendingRequest.current = null;
       setBatches((current) => [result, ...current.filter((candidate) => candidate.batch.id !== result.batch.id)]);
-      setSelectedBatchId(result.batch.id);
       setStatusMessage(`${result.batch.total_detected_items} candidate${result.batch.total_detected_items === 1 ? "" : "s"} saved for review.`);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Could not save this paste. Try again.");
@@ -321,44 +335,20 @@ export default function Opportunities() {
     } finally { setIsSubmitting(false); }
   };
 
-  const runAction = async (itemId: number, action: () => Promise<unknown>, success: string) => {
+  const runAction = async (batchId: number, itemId: number, action: () => Promise<unknown>, success: string) => {
     setBusyId(itemId);
     setErrorMessage("");
     setStatusMessage("Updating candidate…");
     try {
       await action();
-      if (selectedBatchId) await updateBatch(selectedBatchId);
+      await updateBatch(batchId);
       const [fresh, categoryResult] = await Promise.all([api.getOpportunities(), api.getOpportunityCategories()]);
       setOpportunities(fresh.opportunities);
       setCategories(categoryResult.categories);
       setStatusMessage(success);
     } catch (error) {
-      if (selectedBatchId) await updateBatch(selectedBatchId).catch(() => undefined);
+      await updateBatch(batchId).catch(() => undefined);
       setErrorMessage(error instanceof Error ? error.message : "Could not update this candidate.");
-      setStatusMessage("");
-    } finally { setBusyId(null); }
-  };
-
-  const processBatch = async () => {
-    if (!selectedBatchId) return;
-    setBusyId(-1);
-    setErrorMessage("");
-    setStatusMessage("Processing up to 10 candidates independently…");
-    try {
-      const results: Array<{ status: number; item?: OpportunityIngestionResponse["items"][number] }> = [];
-      let hasMore = true;
-      for (let index = 0; index < 10 && hasMore; index += 1) {
-        setStatusMessage(`Processing candidate ${index + 1} of up to 10…`);
-        const result = await api.processOpportunityBatch(selectedBatchId);
-        results.push(...result.results);
-        hasMore = result.has_more && result.processed_count > 0;
-      }
-      await updateBatch(selectedBatchId);
-      const processedCount = results.reduce((count, item) => count + (item.item ? 1 : 0), 0);
-      const failed = results.filter((item) => item.item?.processing_status === "failed" || item.item?.processing_status === "needs_correction").length;
-      setStatusMessage(`${processedCount} candidate${processedCount === 1 ? "" : "s"} processed; ${failed} need retry or correction.${hasMore ? " More candidates remain; process the batch again." : ""}`);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Could not process this batch.");
       setStatusMessage("");
     } finally { setBusyId(null); }
   };
@@ -378,46 +368,34 @@ export default function Opportunities() {
 
       <GlobalOpportunityExplorer opportunities={opportunities} />
 
-      <section aria-labelledby="saved-opportunities-heading" className="space-y-4">
+      <section aria-labelledby="listings-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 id="saved-opportunities-heading" className="text-xl font-semibold text-[#211D2B]">Saved opportunities</h2>
-            <p className="mt-1 text-sm text-[#777181]">Listings saved from your past batches, with the facts available so far. Review them before adding them to the tracker.</p>
+            <h2 id="listings-heading" className="text-xl font-semibold text-[#211D2B]">Opportunity listings</h2>
+            <p className="mt-1 text-sm text-[#777181]">Saved listings from your sources and past posts. Open the source, review the details, then approve a listing to add it to your tracker and map.</p>
           </div>
-          <span className="rounded-full bg-[#F4F1F8] px-3 py-1 text-xs font-semibold text-[#6E697B]">{savedCandidates.length} to review</span>
+          <span className="rounded-full bg-[#F4F1F8] px-3 py-1 text-xs font-semibold text-[#6E697B]">{savedCandidates.length} listings</span>
         </div>
-        {savedCandidates.length === 0 ? (
+        {isLoading ? <p role="status" className="text-sm text-[#777181]">Loading opportunity listings…</p> : savedCandidates.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-[#DCD5E7] bg-white p-5 text-sm text-[#777181]">No saved listings are waiting for review.</p>
         ) : (
-          <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {savedCandidates.map(({ batchId, item }) => {
-              const data = item.extracted_data;
-              const title = candidateTitleForReview(data.title ?? item.candidate_title);
-              const categoryLabel = OPPORTUNITY_CATEGORIES.find((category) => category.id === (data.category_id ?? item.candidate_classification))?.label;
-              const opportunityType = [data.opportunity_type, data.level].filter(Boolean).join(" · ") || categoryLabel || "Type not classified";
-              const location = [data.city, data.country].filter(Boolean).join(", ") || "Location not confirmed";
-              const description = data.description || item.candidate_description || item.original_excerpt;
-              return (
-                <li key={item.id} className="flex min-w-0 flex-col rounded-2xl border border-[#EAE5F2] bg-white p-4 shadow-sm">
-                  <div className="flex items-start justify-between gap-3">
-                    <h3 className="min-w-0 text-sm font-semibold leading-5 text-[#342E40]">{title}</h3>
-                    <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">{candidateStatusLabel(item.processing_status)}</span>
-                  </div>
-                  <p className="mt-3 text-xs leading-5 text-[#514B5E] line-clamp-4">{description || "Description not available yet."}</p>
-                  <dl className="mt-3 grid gap-2 border-t border-[#F0EDF4] pt-3 text-xs sm:grid-cols-2">
-                    <div><dt className="font-semibold text-[#777181]">Location</dt><dd className="mt-0.5 text-[#342E40]">{location}</dd></div>
-                    <div><dt className="font-semibold text-[#777181]">Type</dt><dd className="mt-0.5 text-[#342E40]">{opportunityType}</dd></div>
-                    {data.host_institution && <div className="sm:col-span-2"><dt className="font-semibold text-[#777181]">Organization</dt><dd className="mt-0.5 text-[#342E40]">{data.host_institution}</dd></div>}
-                  </dl>
-                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
-                    <span className="text-[11px] text-[#777181]">Batch {batchId} · candidate {item.id}</span>
-                    <button type="button" onClick={() => { setSelectedBatchId(batchId); document.getElementById("review-heading")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} className="min-h-9 rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 transition hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-100">Open review</button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+          <ol className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+            {savedCandidates.map(({ batchId, sourceUrl, item }) => (
+              <CandidateCard
+                key={item.id} item={item} sourceUrl={sourceUrl} busy={busyId === item.id}
+                duplicate={opportunities.find((opportunity) => opportunity.id === item.possible_duplicate_opportunity_id)}
+                onProcess={() => void runAction(batchId, item.id, () => api.processOpportunityItem(item.id), "Listing processed. Review its facts before approval.")}
+                onSave={(data) => runAction(batchId, item.id, () => api.updateOpportunityItem(item.id, data), "Edits saved. Review the listing before approval.")}
+                onApprove={() => void runAction(batchId, item.id, () => api.approveOpportunityItem(item.id), "Listing approved. You can now add it to the tracker.")}
+                onReject={() => { if (window.confirm("Reject this listing? Its source record will remain saved.")) void runAction(batchId, item.id, () => api.rejectOpportunityItem(item.id), "Listing rejected; its source record remains saved."); }}
+                onPromote={() => void runAction(batchId, item.id, () => api.promoteOpportunityItem(item.id), "Opportunity added to its category and map when its city is confirmed.")}
+                onMerge={() => void runAction(batchId, item.id, () => api.mergeOpportunityDuplicate(item.id, item.possible_duplicate_opportunity_id!), "Source linked to the existing opportunity.")}
+              />
+            ))}
+          </ol>
         )}
+        {errorMessage && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">{errorMessage}</p>}
+        <div aria-live="polite" className="min-h-5 text-sm text-[#6C3BC1]">{statusMessage}</div>
       </section>
 
       <section aria-labelledby="paste-heading" className="rounded-3xl border border-[#EAE5F2] bg-white p-4 shadow-sm sm:p-6">
@@ -441,43 +419,6 @@ export default function Opportunities() {
         </form>
       </section>
 
-      <section aria-labelledby="review-heading" className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h2 id="review-heading" className="text-xl font-semibold text-[#211D2B]">Review candidates</h2>
-            <p className="mt-1 text-sm text-[#777181]">AI results remain drafts until you approve them.</p>
-          </div>
-          {batches.length > 0 && <label className="block text-xs font-semibold text-[#514B5E]">Saved batch
-            <select value={selectedBatchId ?? ""} onChange={(event) => setSelectedBatchId(Number(event.target.value) || null)} className="mt-1 min-h-10 min-w-56 rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal">
-              <option value="">Choose a batch</option>
-              {batches.map((entry) => <option key={entry.batch.id} value={entry.batch.id}>Batch {entry.batch.id} · {entry.batch.total_detected_items} candidates · {entry.batch.created_at}</option>)}
-            </select>
-          </label>}
-        </div>
-        {isLoading ? <p role="status" className="text-sm text-[#777181]">Loading opportunities…</p> : selectedBatch ? (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#EAE5F2] bg-[#FCFBFE] p-3">
-              <p className="text-sm text-[#514B5E]">Batch {selectedBatch.batch.id} · {selectedBatch.batch.successful_items} saved · {selectedBatch.batch.failed_items} intake errors</p>
-              <button type="button" disabled={busyId !== null} onClick={() => void processBatch()} className="min-h-10 rounded-xl bg-[#7C3AED] px-4 text-sm font-semibold text-white disabled:opacity-50">{busyId === -1 ? "Processing…" : "Process candidates"}</button>
-            </div>
-            <ol className="space-y-3">
-              {selectedBatch.items.map((item) => (
-                <CandidateCard
-                  key={`${item.id}-${JSON.stringify(item.extracted_data)}`} item={item} busy={busyId === -1 || busyId === item.id}
-                  duplicate={opportunities.find((opportunity) => opportunity.id === item.possible_duplicate_opportunity_id)}
-                  onProcess={() => void runAction(item.id, () => api.processOpportunityItem(item.id), "Candidate processed.")}
-                  onSave={(data) => runAction(item.id, () => api.updateOpportunityItem(item.id, data), "Edits saved. Review the candidate before approval.")}
-                  onApprove={() => void runAction(item.id, () => api.approveOpportunityItem(item.id), "Candidate approved. You can now add it to your tracker.")}
-                  onReject={() => { if (window.confirm("Reject this candidate? Its pasted source will remain saved.")) void runAction(item.id, () => api.rejectOpportunityItem(item.id), "Candidate rejected; the source record remains saved."); }}
-                  onPromote={() => void runAction(item.id, () => api.promoteOpportunityItem(item.id), "Opportunity added to its category.")}
-                  onMerge={() => void runAction(item.id, () => api.mergeOpportunityDuplicate(item.id, item.possible_duplicate_opportunity_id!), "Source linked to the existing opportunity.")}
-                />
-              ))}
-            </ol>
-          </>
-        ) : <p className="rounded-2xl border border-dashed border-[#DCD5E7] bg-white p-5 text-sm text-[#777181]">Save a paste or choose a batch to review its candidates.</p>}
-      </section>
-
       <section aria-labelledby="categories-heading" className="space-y-3">
         <div>
           <h2 id="categories-heading" className="text-xl font-semibold text-[#211D2B]">Browse by category</h2>
@@ -495,15 +436,24 @@ export default function Opportunities() {
                 </div>
                 {entries.length === 0 ? <p className="mt-2 text-xs leading-5 text-[#777181]">No opportunities saved here yet.</p> : (
                   <ul className="mt-3 space-y-3">
-                    {entries.map((opportunity) => <li key={opportunity.id} className="border-t border-[#F0EDF4] pt-3">
-                      <p className="text-sm font-semibold text-[#342E40]">{opportunity.title}</p>
-                      <p className="mt-1 text-xs text-[#777181]">{[opportunity.organization, opportunity.country].filter(Boolean).join(" · ") || "Institution and country not stated"}</p>
-                      {opportunity.description && <p className="mt-2 line-clamp-3 text-xs leading-5 text-[#514B5E]">{opportunity.description}</p>}
-                      <DeadlineSummary opportunity={opportunity} />
-                      <Link to={"/candidate?opportunity_id=" + opportunity.id} className="mt-3 inline-flex min-h-9 items-center rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-100">
-                        Assess readiness
-                      </Link>
-                    </li>)}
+                    {entries.map((opportunity) => {
+                      const websiteUrl = safeExternalOpportunityUrl(opportunity.application_url)
+                        ?? safeExternalOpportunityUrl(opportunity.official_source_url);
+                      return <li key={opportunity.id} className="border-t border-[#F0EDF4] pt-3">
+                        <p className="text-sm font-semibold text-[#342E40]">{opportunity.title}</p>
+                        <p className="mt-1 text-xs text-[#777181]">{[opportunity.organization, opportunity.country].filter(Boolean).join(" · ") || "Institution and country not stated"}</p>
+                        {opportunity.description && <p className="mt-2 line-clamp-3 text-xs leading-5 text-[#514B5E]">{opportunity.description}</p>}
+                        <DeadlineSummary opportunity={opportunity} />
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <Link to={"/candidate?opportunity_id=" + opportunity.id} className="inline-flex min-h-9 items-center rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-100">
+                            Assess readiness
+                          </Link>
+                          {websiteUrl && <a href={websiteUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-9 items-center rounded-lg bg-violet-700 px-3 text-xs font-semibold text-white hover:bg-violet-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200">
+                            Open opportunity website <span className="ml-1" aria-hidden="true">↗</span>
+                          </a>}
+                        </div>
+                      </li>;
+                    })}
                   </ul>
                 )}
               </article>

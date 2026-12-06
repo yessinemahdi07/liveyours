@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { OPPORTUNITY_CATEGORIES, candidateTitleForReview, candidateStatusLabel } from "./opportunities.ts";
+import { OPPORTUNITY_CATEGORIES, candidateTitleForReview, candidateStatusLabel, safeExternalOpportunityUrl } from "./opportunities.ts";
 
 const frontendRoot = new URL("../../", import.meta.url);
 
@@ -32,6 +32,14 @@ test("review statuses clearly distinguish approval, rejection, duplicate merge, 
   assert.equal(candidateStatusLabel("promoted"), "Added to opportunities");
 });
 
+test("website buttons accept only credential-free HTTP or HTTPS links", () => {
+  assert.equal(safeExternalOpportunityUrl("https://jobs.example.org/apply"), "https://jobs.example.org/apply");
+  assert.equal(safeExternalOpportunityUrl("http://jobs.example.org/role"), "http://jobs.example.org/role");
+  assert.equal(safeExternalOpportunityUrl("javascript:alert(1)"), null);
+  assert.equal(safeExternalOpportunityUrl("https://user:pass@example.org/"), null);
+  assert.equal(safeExternalOpportunityUrl(null), null);
+});
+
 test("opportunities page and API keep paste intake accessible and non-fetching", async () => {
   const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
   const api = await readFile(new URL("./api.ts", import.meta.url), "utf8");
@@ -40,28 +48,35 @@ test("opportunities page and API keep paste intake accessible and non-fetching",
   assert.match(page, /role="alert"/);
   assert.match(page, /getOpportunityCategories/);
   assert.match(page, /createOpportunityIngestionBatch/);
-  assert.match(page, /index < 10 && hasMore/);
-  assert.match(page, /result\.has_more && result\.processed_count > 0/);
-  assert.match(page, /Process candidates/);
+  assert.match(page, /Extract listing details/);
+  assert.match(api, /processOpportunityItem/);
   assert.match(page, /Show original pasted excerpt/);
   assert.match(page, /Edit details/);
   assert.match(page, /Add to opportunities/);
+  assert.match(page, /Open opportunity website/);
   assert.match(api, /merge-duplicate/);
   assert.match(api, /promoteOpportunityItem/);
   assert.match(api, /Idempotency-Key/);
   assert.doesNotMatch(page, /<a\b[^>]*href=\{url\}/i);
 });
 
-test("saved intake candidates are discoverable as review cards with their available facts", async () => {
+test("saved intake candidates appear as listings with details, source links, and review actions without batch selection", async () => {
   const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
-  assert.match(page, /Saved opportunities/);
+  assert.match(page, /Opportunity listings/);
   assert.match(page, /savedCandidates/);
   assert.match(page, /candidate_description/);
   assert.match(page, /opportunity_type/);
   assert.match(page, /data\.city/);
   assert.match(page, /Location not confirmed/);
-  assert.match(page, /Open review/);
+  assert.match(page, /label="Eligibility"/);
+  assert.match(page, /Open opportunity website/);
+  assert.match(page, /safeExternalOpportunityUrl/);
   assert.match(page, /\["promoted", "rejected", "duplicate"\]/);
+  assert.doesNotMatch(page, /Saved batch|Choose a batch|review-heading/);
+  assert.match(page, /api\.approveOpportunityItem/);
+  assert.match(page, /api\.promoteOpportunityItem/);
+  assert.match(page, /safeExternalOpportunityUrl\(opportunity\.application_url\)/);
+  assert.match(page, /target="_blank" rel="noopener noreferrer"/);
 });
 
 test("source registry has a separate route and keeps manual links un-fetched", async () => {
