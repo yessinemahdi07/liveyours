@@ -81,3 +81,36 @@ export function candidateStatusLabel(status: string): string {
   };
   return labels[status] ?? "Review needed";
 }
+
+export function candidateProviderForReview(provider: string | null, title: string | null, sourceText: string): string | null {
+  const explicitProvider = provider?.trim();
+  if (explicitProvider) return explicitProvider;
+
+  const labeledProvider = sourceText.match(/\b(?:employer|provider|host institution|university|organization)\s*[:-]\s*([^\n\r|;]{2,100})/i)?.[1];
+  if (labeledProvider) return labeledProvider.trim().replace(/[.,]+$/, "");
+
+  const titleProvider = title?.match(/\b(?:at|@)\s+([^(\n\r|,;]+)/i)?.[1];
+  return titleProvider?.replace(/\s*\([^)]*\).*$/, "").trim().replace(/[.,]+$/, "") || null;
+}
+
+export function candidateLocationForReview(city: string | null | undefined, country: string | null, sourceText: string): string {
+  const structuredLocation = [city?.trim(), country?.trim()].filter(Boolean).join(", ");
+  if (structuredLocation) return structuredLocation;
+
+  const remoteLocation = sourceText.match(/\bremote\s*\(([^)\n\r]{2,60})\)/i)?.[1]
+    ?? sourceText.match(/\bremote\s*(?:[-–—:|])\s*([^\n\r.;|]{2,60})/i)?.[1];
+  if (remoteLocation) return `Remote · ${remoteLocation.trim()}`;
+
+  const labeledLocation = sourceText.match(/\b(?:location|based in|workplace)\s*[:-]\s*([^\n\r|;]{2,80})/i)?.[1];
+  return labeledLocation?.trim().replace(/[.,]+$/, "") || "Location not confirmed";
+}
+
+export function candidateDescriptionPreview(description: string, maxLength = 180): string {
+  const normalized = description.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxLength) return normalized;
+  const sentenceEnd = normalized.slice(0, maxLength - 1).search(/[.!?](?:\s|$)(?!.*[.!?](?:\s|$))/);
+  const cutAt = sentenceEnd >= Math.floor(maxLength * 0.55)
+    ? sentenceEnd + 1
+    : normalized.lastIndexOf(" ", maxLength - 1);
+  return `${normalized.slice(0, cutAt > 0 ? cutAt : maxLength - 1).trimEnd()}…`;
+}

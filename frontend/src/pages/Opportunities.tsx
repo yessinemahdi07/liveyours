@@ -12,6 +12,9 @@ import type {
 import {
   candidateStatusLabel,
   candidateTitleForReview,
+  candidateDescriptionPreview,
+  candidateLocationForReview,
+  candidateProviderForReview,
   normalizeOpportunityExtractedData,
   OPPORTUNITY_CATEGORIES,
   safeExternalOpportunityUrl,
@@ -122,9 +125,12 @@ function CandidateCard({
   const canReject = !["processing", "promoted", "duplicate", "rejected"].includes(item.processing_status);
   const category = OPPORTUNITY_CATEGORIES.find((entry) => entry.id === data.category_id)
     ?? OPPORTUNITY_CATEGORIES.find((entry) => entry.id === item.candidate_classification);
-  const location = [data.city, data.country].filter(Boolean).join(", ") || "Location not confirmed";
+  const sourceText = `${item.candidate_description}\n${item.original_excerpt}`;
+  const location = candidateLocationForReview(data.city, data.country, sourceText);
+  const provider = candidateProviderForReview(data.host_institution, data.title ?? item.candidate_title, sourceText);
   const opportunityType = [data.opportunity_type, data.level].filter(Boolean).join(" · ") || category?.label || "Type not classified";
   const description = data.description || item.candidate_description || item.original_excerpt;
+  const descriptionPreview = candidateDescriptionPreview(description);
   const websiteUrl = safeExternalOpportunityUrl(data.application_url)
     ?? safeExternalOpportunityUrl(data.source_post_url)
     ?? safeExternalOpportunityUrl(sourceUrl)
@@ -147,8 +153,17 @@ function CandidateCard({
           <Detail label="Location" value={location} />
           <Detail label="Type" value={opportunityType} />
           {category && <Detail label="Category" value={category.label} />}
-          <Detail label="Provider" value={data.host_institution || "Not stated"} />
-          <div className="sm:col-span-2"><Detail label="Description" value={description || "Description not available yet."} /></div>
+          <Detail label="Provider" value={provider || "Not stated in source"} />
+          <div className="sm:col-span-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#777181]">Description</p>
+            <p className="mt-1 text-sm leading-6 text-[#514B5E]">{descriptionPreview || "Description not available yet."}</p>
+            {description.length > descriptionPreview.length && (
+              <details className="mt-1 text-sm text-violet-800">
+                <summary className="min-h-8 w-fit cursor-pointer py-1 font-medium">Voir plus</summary>
+                <p className="whitespace-pre-wrap text-sm leading-6 text-[#514B5E]">{description}</p>
+              </details>
+            )}
+          </div>
           <div className="sm:col-span-2"><Detail label="Eligibility" value={data.eligibility ?? "Not stated"} /></div>
           <Detail label="Funding" value={[data.funding, data.stipend, data.funding_coverage].filter(Boolean).join(" · ") || "Not stated"} />
           <div className="sm:col-span-2">

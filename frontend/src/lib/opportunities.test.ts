@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { OpportunityExtractedData } from "./contracts.ts";
 import type { CanonicalOpportunity } from "./contracts.ts";
-import { OPPORTUNITY_CATEGORIES, candidateTitleForReview, candidateStatusLabel, normalizeOpportunityExtractedData, safeExternalOpportunityUrl } from "./opportunities.ts";
+import { OPPORTUNITY_CATEGORIES, candidateTitleForReview, candidateStatusLabel, candidateDescriptionPreview, candidateLocationForReview, candidateProviderForReview, normalizeOpportunityExtractedData, safeExternalOpportunityUrl } from "./opportunities.ts";
 import { buildCityClusters, buildCityPoints, fitMapToCityClusters } from "./opportunity-map.ts";
 
 const frontendRoot = new URL("../../", import.meta.url);
@@ -25,6 +25,24 @@ test("unknown candidate fields remain clearly marked for human review", () => {
   assert.equal(candidateTitleForReview(null), "Untitled opportunity — review needed");
   assert.equal(candidateStatusLabel("needs_review"), "Pending review");
   assert.equal(candidateStatusLabel("failed"), "Processing failed · try again");
+});
+
+test("review listings infer only explicit provider and remote location details from the source text", () => {
+  const title = "Senior / Staff Cyber Threat Response Advisor at TRM Labs ($168,000-$238,000 per year)";
+  const excerpt = "Remote (United States) Build a Safer World. TRM Labs provides AI-powered intelligence solutions.";
+  assert.equal(candidateProviderForReview("", title, excerpt), "TRM Labs");
+  assert.equal(candidateLocationForReview(null, null, excerpt), "Remote · United States");
+  assert.equal(candidateProviderForReview(null, "Cybersecurity position", "A company is hiring now."), null);
+  assert.equal(candidateLocationForReview(null, null, "Global opportunities available."), "Location not confirmed");
+});
+
+test("review listing description preview is bounded and preserves short descriptions", () => {
+  const short = "A short role summary.";
+  assert.equal(candidateDescriptionPreview(short), short);
+  const long = `${"This role protects critical infrastructure and investigates threats. ".repeat(12)}`;
+  const preview = candidateDescriptionPreview(long);
+  assert.ok(preview.length <= 183);
+  assert.ok(preview.endsWith("…"));
 });
 
 test("review statuses clearly distinguish approval, rejection, duplicate merge, and promotion", () => {
@@ -85,7 +103,10 @@ test("saved intake candidates appear as listings with details, source links, and
   assert.match(page, /candidate_description/);
   assert.match(page, /opportunity_type/);
   assert.match(page, /data\.city/);
-  assert.match(page, /Location not confirmed/);
+  assert.match(page, /candidateLocationForReview/);
+  assert.match(page, /candidateProviderForReview/);
+  assert.match(page, /candidateDescriptionPreview/);
+  assert.match(page, /Voir plus/);
   assert.match(page, /label="Eligibility"/);
   assert.match(page, /Open opportunity website/);
   assert.match(page, /safeExternalOpportunityUrl/);
