@@ -126,6 +126,14 @@ function CandidateCard({
   const location = candidateLocationForReview(data.city, data.country, sourceText);
   const provider = candidateProviderForReview(data.host_institution, data.title ?? item.candidate_title, sourceText);
   const opportunityType = [data.opportunity_type, data.level].filter(Boolean).join(" · ") || category?.label || "Type not classified";
+  const deadline = data.deadlines.find((entry) => entry.deadline_type === "application")
+    ?? data.deadlines[0];
+  const deadlineText = deadline?.normalized_date
+    ?? deadline?.original_text
+    ?? data.application_deadline
+    ?? data.admission_deadline
+    ?? data.funding_deadline
+    ?? data.registration_deadline;
   const description = data.description || item.candidate_description || item.original_excerpt;
   const descriptionPreview = candidateDescriptionPreview(description);
   const fullSourceText = item.original_excerpt || description;
@@ -141,9 +149,20 @@ function CandidateCard({
         <div className="min-w-0">
           <h3 className="mt-1 font-semibold text-[#211D2B]">{candidateTitleForReview(data.title ?? item.candidate_title)}</h3>
         </div>
-        <span className="rounded-full bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-800">
-          {candidateStatusLabel(item.processing_status)}
-        </span>
+        <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
+          {deadlineText && (
+            <span
+              className="max-w-full truncate rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 sm:max-w-56"
+              title={`Deadline: ${deadlineText}`}
+              aria-label={`Deadline: ${deadlineText}`}
+            >
+              Deadline · {deadlineText}
+            </span>
+          )}
+          <span className="rounded-full bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-800">
+            {candidateStatusLabel(item.processing_status)}
+          </span>
+        </div>
       </div>
 
       {!editing && (
