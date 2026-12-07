@@ -691,10 +691,11 @@ def _task_order(task: str, default_order: list[str], overrides: dict[str, list[s
     if env_value:
         return [item.strip().lower() for item in env_value.split(",") if item.strip()]
     # Opportunity extraction uses prompt-constrained JSON plus local schema
-    # validation. Prefer the configured Groq route first; Cloudflare's
-    # OpenAI-compatible endpoint has had long request timeouts for this workload.
-    if task == "opportunity_extraction" and "groq" in default_order:
-        return ["groq", *[provider for provider in default_order if provider != "groq"]]
+    # validation. Google completed the staging extraction smoke check, and Groq
+    # is the next fallback; Cloudflare has had long timeouts for this workload.
+    if task == "opportunity_extraction":
+        preferred = [provider for provider in ("google_ai_studio", "groq") if provider in default_order]
+        return [*preferred, *[provider for provider in default_order if provider not in preferred]]
     return default_order
 
 

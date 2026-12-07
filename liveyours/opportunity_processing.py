@@ -323,6 +323,83 @@ def _parse_model_json(content: str) -> dict:
     return value
 
 
+def _normalize_model_shape(value: dict) -> dict:
+    """Coerce incomplete model output to explicit unknowns, never invented facts."""
+    properties = OPPORTUNITY_EXTRACTION_SCHEMA["properties"]
+    result = {key: value[key] for key in properties if key in value}
+    omitted_facts = []
+    for key, field_schema in properties.items():
+        if key in result:
+            continue
+        if key == "schema_version":
+            result[key] = EXTRACTION_SCHEMA_VERSION
+        elif key == "missing_fields":
+            result[key] = []
+        elif field_schema.get("type") == "array":
+            result[key] = []
+            omitted_facts.append(key)
+        elif "null" in (field_schema.get("type") if isinstance(field_schema.get("type"), list) else []):
+            result[key] = None
+            omitted_facts.append(key)
+        elif "unknown" in field_schema.get("enum", []):
+            result[key] = "unknown"
+            omitted_facts.append(key)
+        else:
+            # Do not invent a value for an omitted required field; normal
+            # validation will reject it and the existing single repair may run.
+            continue
+    # Models sometimes emit a single requirement as text or use a wrong type
+    # for an optional scalar. Preserve only evidence with the declared type.
+    for key in ("requirements", "language_requirements"):
+        item = result.get(key)
+        if isinstance(item, str):
+            result[key] = [item] if item.strip() else []
+        elif not isinstance(item, list):
+            result[key] = []
+            omitted_facts.append(key)
+        else:
+            strings = [entry for entry in item if isinstance(entry, str) and entry.strip()]
+            if len(strings) != len(item):
+                omitted_facts.append(key)
+            result[key] = strings[:40]
+    if not isinstance(result.get("deadlines"), list):
+        result["deadlines"] = []
+        omitted_facts.append("deadlines")
+    else:
+        valid_deadline_keys = set(_DEADLINE_SCHEMA["properties"])
+        deadlines = [entry for entry in result["deadlines"] if isinstance(entry, dict) and set(entry) == valid_deadline_keys]
+        if len(deadlines) != len(result["deadlines"]):
+            omitted_facts.append("deadlines")
+        result["deadlines"] = deadlines[:30]
+    for key in ("title", "opportunity_type", "level", "field", "funding", "stipend", "funding_coverage",
+                "country", "city", "host_institution", "eligibility", "application_deadline",
+                "admission_deadline", "funding_deadline", "registration_deadline", "application_url",
+                "source_post_url", "description"):
+        item = result.get(key)
+        if item is not None and not isinstance(item, str):
+            result[key] = None
+            omitted_facts.append(key)
+    if result.get("category_id") not in (*OPPORTUNITY_CATEGORIES, None):
+        result["category_id"] = None
+        omitted_facts.append("category_id")
+    if result.get("status") not in {"active", "closed", "unknown"}:
+        result["status"] = "unknown"
+        omitted_facts.append("status")
+    confidence = result.get("confidence")
+    if confidence is not None and (isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1):
+        result["confidence"] = None
+        omitted_facts.append("confidence")
+    description = result.get("description")
+    if isinstance(description, str) and len(description) > 600:
+        result["description"] = description[:600].rsplit(" ", 1)[0]
+        omitted_facts.append("description")
+    stated_missing = result.get("missing_fields")
+    if not isinstance(stated_missing, list):
+        stated_missing = []
+    result["missing_fields"] = sorted({item for item in stated_missing if isinstance(item, str)} | set(omitted_facts))
+    return result
+
+
 def process_candidate_text(candidate_text: str, complete, source_urls: list[str] | tuple[str, ...], *, today: date | None = None) -> dict:
     """Request JSON text and enforce the complete extraction contract locally.
 
@@ -346,7 +423,7 @@ def process_candidate_text(candidate_text: str, complete, source_urls: list[str]
         response = complete(payload, timeout=remaining_timeout(), task="opportunity_extraction")
         content, metadata = _completion_content(response)
         try:
-            data = validate_extracted_opportunity(_parse_model_json(content), today=today)
+            data = validate_extracted_opportunity(_normalize_model_shape(_parse_model_json(content)), today=today)
         except OpportunityExtractionError as first_error:
             repair_messages = [*messages, {"role": "assistant", "content": content[:MAX_REPAIR_OUTPUT_CHARS]}, {
                 "role": "user", "content": "The previous result did not satisfy the required JSON contract. "
@@ -355,7 +432,7 @@ def process_candidate_text(candidate_text: str, complete, source_urls: list[str]
             }]
             repair_payload = {"model": "quick", "max_tokens": MAX_OUTPUT_TOKENS, "temperature": 0, "messages": repair_messages}
             repaired, metadata = _completion_content(complete(repair_payload, timeout=remaining_timeout(), task="opportunity_extraction"))
-            data = validate_extracted_opportunity(_parse_model_json(repaired), today=today)
+            data = validate_extracted_opportunity(_normalize_model_shape(_parse_model_json(repaired)), today=today)
         if not city_is_explicit(data.get("city"), data.get("country"), bounded_text):
             data["city"] = None
             if "city" not in data["missing_fields"]:

@@ -198,6 +198,36 @@ class OpportunityExtractionSchemaTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside the JSON object"):
             process_candidate_text("A PhD notice", complete, [])
 
+    def test_extraction_marks_omitted_model_fields_unknown_without_inventing_values(self):
+        payload = valid_result()
+        for key in ("host_institution", "country", "city", "funding", "eligibility", "requirements", "description"):
+            payload.pop(key)
+        payload["model_comment"] = "ignored unsupported output"
+
+        def complete(_payload, **_kwargs):
+            return {"choices": [{"message": {"content": json.dumps(payload)}}]}
+
+        result = process_candidate_text("A PhD notice", complete, [])
+        data = result["data"]
+        self.assertIsNone(data["host_institution"])
+        self.assertIsNone(data["country"])
+        self.assertIsNone(data["funding"])
+        self.assertIsNone(data["eligibility"])
+        self.assertEqual(data["requirements"], [])
+        self.assertIsNone(data["description"])
+        self.assertTrue({"host_institution", "country", "funding", "eligibility", "requirements", "description"}.issubset(data["missing_fields"]))
+        self.assertNotIn("model_comment", data)
+
+    def test_extraction_normalizes_single_requirement_text_to_a_list(self):
+        payload = valid_result()
+        payload["requirements"] = "A relevant computer science degree"
+
+        def complete(_payload, **_kwargs):
+            return {"choices": [{"message": {"content": json.dumps(payload)}}]}
+
+        result = process_candidate_text("A PhD notice", complete, [])
+        self.assertEqual(result["data"]["requirements"], ["A relevant computer science degree"])
+
     def test_extraction_uses_validated_json_prompt_without_provider_specific_schema(self):
         calls = []
 

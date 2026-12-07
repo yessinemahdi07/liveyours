@@ -204,17 +204,19 @@ class GatewayRoutingTests(unittest.TestCase):
         self.assertEqual(post.call_count, 1)
         self.assertEqual(post.call_args.args[0], "https://api.sambanova.ai/v1/chat/completions")
 
-    def test_opportunity_extraction_prefers_groq_before_slow_cloudflare_fallback(self):
+    def test_opportunity_extraction_prefers_verified_google_then_groq(self):
         response = type("Response", (), {"raise_for_status": lambda self: None, "json": lambda self: _completion("{}")})()
         with patch("liveyours.ai.providers.requests.post", return_value=response) as post:
             request_completion(
                 {"messages": [{"role": "user", "content": "synthetic extraction"}]},
-                task="opportunity_extraction", groq_api_key="synthetic-groq-token",
+                task="opportunity_extraction",
+                groq_api_key="synthetic-groq-token",
                 cloudflare_api_token="synthetic-cloudflare-token", cloudflare_account_id="account-123",
-                cloudflare_model="@cf/meta/llama-3.3-70b-instruct-fp8-fast", **_kwargs(),
+                cloudflare_model="@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                **_kwargs(google_ai_studio_key="synthetic-google-token"),
             )
         self.assertEqual(post.call_count, 1)
-        self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual(post.call_args.args[0], "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
 
     def test_hosted_routing_never_attempts_loopback_providers(self):
         with patch("liveyours.ai.providers.requests.post") as post:
