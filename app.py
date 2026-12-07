@@ -2586,12 +2586,23 @@ def list_background_jobs():
         with get_db() as conn:
             with conn.cursor() as cur:
                 cur.execute(
+                    """SELECT CURRENT_TIMESTAMP AS checked_at,
+                              count(*) FILTER (WHERE status = 'queued') AS queued,
+                              count(*) FILTER (WHERE status = 'retry') AS retry,
+                              count(*) FILTER (WHERE status = 'running') AS running,
+                              count(*) FILTER (WHERE status = 'dead') AS dead,
+                              count(*) FILTER (WHERE status = 'succeeded' AND finished_at >= CURRENT_TIMESTAMP - INTERVAL '24 hours') AS succeeded_last_24h,
+                              max(finished_at) FILTER (WHERE status = 'succeeded') AS last_succeeded_at
+                         FROM background_jobs"""
+                )
+                summary = dict(cur.fetchone())
+                cur.execute(
                     """SELECT id, job_type, status, attempts, max_attempts, available_at,
                               last_error_code, created_at, started_at, finished_at, result
                          FROM background_jobs ORDER BY created_at DESC, id DESC LIMIT 30"""
                 )
                 rows = [dict(row) for row in cur.fetchall()]
-        return jsonify({"jobs": rows})
+        return jsonify({"jobs": rows, "summary": summary})
     except Exception:
         return jsonify({"error": "Background job history is temporarily unavailable."}), 503
 

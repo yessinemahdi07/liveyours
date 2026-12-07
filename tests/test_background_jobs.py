@@ -160,6 +160,30 @@ class SchedulerAndNotificationApiAuthTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 401, path)
         get_db.assert_not_called()
 
+    def test_background_job_history_includes_database_queue_summary(self):
+        from unittest.mock import MagicMock
+
+        client = live.app.test_client()
+        with client.session_transaction() as session:
+            session["authenticated"] = True
+        connection = MagicMock()
+        cursor = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = {
+            "checked_at": "2026-12-07T06:05:00+00:00", "queued": 3, "retry": 1, "running": 1, "dead": 0,
+            "succeeded_last_24h": 12, "last_succeeded_at": "2026-12-07T06:00:00+00:00",
+        }
+        cursor.fetchall.return_value = []
+
+        with patch.object(live, "get_db", return_value=connection):
+            response = client.get("/api/background-jobs")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["summary"]["queued"], 3)
+        self.assertEqual(response.json["summary"]["retry"], 1)
+        self.assertEqual(response.json["summary"]["succeeded_last_24h"], 12)
+
     def test_telegram_status_never_returns_server_credentials(self):
         client = live.app.test_client()
         with client.session_transaction() as session:

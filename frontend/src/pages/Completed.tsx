@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
+import SectionArtwork from "../components/SectionArtwork";
 import { formatMonthLabel, monthKey } from "../lib/month";
 import { CheckCircle, Calendar, BookOpen, Code, Activity, Edit2, Trash2, X } from "lucide-react";
 import type { Task } from "../lib/contracts";
@@ -70,11 +71,14 @@ export default function Completed() {
 
   return (
     <div className="p-4 md:p-10 max-w-4xl mx-auto space-y-6 animate-in">
-      <header className="border-b border-gray-200 pb-6 pt-4">
+      <header className="flex items-center justify-between gap-4 border-b border-gray-200 pb-6 pt-4">
+        <div>
         <h1 className="text-3xl font-black tracking-tight flex items-center gap-3">
           <CheckCircle className="text-[#7C3AED]" size={32} /> Achievements
         </h1>
         <p className="text-gray-500 text-sm mt-2 font-medium">A log of everything you've crushed.</p>
+        </div>
+        <SectionArtwork variant="completed" />
       </header>
 
       {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}

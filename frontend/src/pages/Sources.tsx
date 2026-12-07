@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import type { OpportunitySourceRun, RegisteredOpportunitySource } from "../lib/contracts";
 import { chunkCuratedOpportunitySources, findUnregisteredOpportunitySources, GLOBAL_OPPORTUNITY_SOURCES, toRegistryPayload } from "../lib/global-opportunity-sources";
 import { OPPORTUNITY_CATEGORIES } from "../lib/opportunities";
+import SectionArtwork from "../components/SectionArtwork";
 
 const SOURCE_CATEGORIES: RegisteredOpportunitySource["source_category"][] = ["university", "research", "employer", "job_board", "scholarship", "linkedin", "other"];
 const inputClass = "mt-1 min-h-11 w-full rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-normal text-[#211D2B] outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100";
@@ -126,6 +127,7 @@ export default function Sources() {
   return <main className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 md:px-8 md:py-9">
     <header className="flex flex-wrap items-end justify-between gap-4 rounded-[1.75rem] border border-[#EAE5F2] border-t-4 border-t-violet-600 bg-white px-5 py-5 shadow-[0_14px_40px_rgba(55,40,89,0.06)] sm:px-7 sm:py-6">
       <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Opportunity discovery</p><h1 className="mt-1 text-3xl font-bold tracking-tight text-[#211D2B]">Source library</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-[#777181]">Search and manage registered feeds and saved references. This library loads only when you open it.</p></div>
+      <SectionArtwork variant="sources" compact />
       <Link to="/opportunities" className="inline-flex min-h-11 items-center rounded-xl bg-violet-700 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-800 active:scale-[0.98] motion-reduce:transition-none">Back to opportunities</Link>
     </header>
     {(error || notice) && <div role={error ? "alert" : "status"} className={`rounded-xl border px-4 py-3 text-sm ${error ? "border-red-200 bg-red-50 text-red-800" : "border-violet-100 bg-violet-50 text-violet-900"}`}>{error || notice}</div>}
@@ -144,7 +146,7 @@ export default function Sources() {
         <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-[#514B5E]"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} className="h-4 w-4 accent-violet-700" />Source enabled</label>
         {type !== "manual" && <><label className="text-xs font-semibold text-[#514B5E]">Maximum entries per check (1–25)<input type="number" min={1} max={25} value={maxEntries} onChange={(event) => setMaxEntries(Number(event.target.value))} className={inputClass} /></label><label className="text-xs font-semibold text-[#514B5E]">Scheduled refresh<select value={refreshMinutes} onChange={(event) => setRefreshMinutes(Number(event.target.value))} className={inputClass}><option value={60}>Every hour</option><option value={360}>Every 6 hours</option><option value={1440}>Daily</option><option value={10080}>Weekly</option></select></label></>}
         <fieldset className="sm:col-span-2 lg:col-span-3"><legend className="text-xs font-semibold text-[#514B5E]">Opportunity categories</legend><div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">{OPPORTUNITY_CATEGORIES.map((item) => <label key={item.id} className="flex min-h-8 items-center gap-2 text-xs text-[#514B5E]"><input type="checkbox" checked={categoryIds.includes(item.id)} onChange={(event) => setCategoryIds((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} className="h-4 w-4 accent-violet-700" />{item.label}</label>)}</div></fieldset>
-        <p className="rounded-xl bg-[#F8F6FB] px-3 py-2 text-xs leading-5 text-[#777181] sm:col-span-2 lg:col-span-3">Scheduled feed checks require the configured cloud worker. Each run has response-size, entry, redirect and timeout limits. Results are saved for review; no application is submitted. Manual sources are never fetched.</p>
+        <p className="rounded-xl bg-[#F8F6FB] px-3 py-2 text-xs leading-5 text-[#777181] sm:col-span-2 lg:col-span-3">Supabase Cron checks due feeds every minute; each source follows its own refresh interval. Results are saved for review, with response-size, entry, redirect and timeout limits. No application is submitted, and manual sources are never fetched.</p>
         <div className="flex flex-wrap gap-2 sm:col-span-2 lg:col-span-3"><button type="submit" disabled={busyId !== null} className="min-h-11 rounded-xl bg-violet-700 px-5 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50">{busyId === -1 ? "Saving…" : editingId === null ? "Add source" : "Save changes"}</button>{editingId !== null && <button type="button" onClick={resetForm} className="min-h-11 rounded-xl border border-[#DCD5E7] px-4 text-sm font-semibold text-[#514B5E]">Cancel</button>}</div>
       </form>
     </section>

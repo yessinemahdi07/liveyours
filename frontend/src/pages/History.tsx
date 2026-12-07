@@ -3,6 +3,7 @@ import { api } from "../lib/api";
 import { MessageSquare, Trash2, Plus } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { announceDeletedItem, REFRESH_EVENT } from "../lib/uiEvents";
+import SectionArtwork from "../components/SectionArtwork";
 import type { Conversation } from "../lib/contracts";
 
 export default function History() {
@@ -32,8 +33,9 @@ export default function History() {
 
   return (
     <div className="p-6 md:p-10 max-w-4xl mx-auto space-y-6">
-      <header className="border-b pb-6 flex justify-between items-center">
+      <header className="border-b pb-6 flex justify-between items-center gap-4">
         <h1 className="text-3xl font-bold tracking-tight">Conversations</h1>
+        <SectionArtwork variant="history" compact />
         <button onClick={() => navigate("/chat")} className="bg-[#7C3AED] text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2 hover:bg-violet-700">
           <Plus size={16} /> New Chat
         </button>

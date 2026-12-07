@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
+import SectionArtwork from "../components/SectionArtwork";
 import type { CandidateProfile, CanonicalOpportunity, OpportunityRequirement, ReadinessAssessment, RoadmapAction } from "../lib/contracts";
 import { ProfileRecordsEditor, type ProfileListField, type ProfileRecord } from "../components/ProfileRecordsEditor";
 
@@ -93,10 +94,13 @@ function Candidate() {
   }
 
   return <div className="mx-auto w-full max-w-5xl px-4 py-6 pb-28 sm:px-6 md:py-8 md:pb-10">
-    <header className="mb-6">
+    <header className="mb-6 flex items-center justify-between gap-4">
+      <div>
       <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#777181]">Career and academic mobility</p>
       <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#211D2B]">Candidate profile</h1>
       <p className="mt-2 max-w-2xl text-sm leading-6 text-[#777181]">Keep your claims and evidence together. Readiness is rule-based; missing information stays unknown.</p>
+      </div>
+      <SectionArtwork variant="candidate" />
     </header>
 
     {(error || notice) && <div role={error ? "alert" : "status"} className={`mb-4 rounded-xl border px-4 py-3 text-sm ${error ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-900"}`}>{error || notice}</div>}
@@ -123,7 +127,7 @@ function Candidate() {
       {selectedOpportunity && <div className="mt-4 rounded-xl border border-[#EAE5F2] p-4"><h3 className="font-semibold">Structured requirements</h3><p className="mt-1 text-sm leading-6 text-[#777181]">Keep the original wording exactly as published. Add a safe normalized value only when clear; use mandatory true, false, or null when uncertain. A valid row looks like: <code className="text-xs">&#123;"type":"language","original_text":"English C1","normalized":&#123;"language":"English","minimum_level":"C1"&#125;,"mandatory":true,"source_id":null&#125;</code></p><label className="mt-3 block text-sm font-medium">Requirements JSON<textarea aria-label="Opportunity requirements JSON" value={requirementsDraft} onChange={(event) => setRequirementsDraft(event.target.value)} rows={7} spellCheck={false} className="mt-1 block min-h-40 w-full rounded-xl border border-[#DCD7E4] bg-[#FCFBFD] p-3 font-mono text-xs outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-100" /></label><button type="button" disabled={busy} onClick={() => void saveRequirements()} className="mt-3 min-h-10 rounded-xl border border-violet-200 px-4 text-sm font-semibold text-violet-800 hover:bg-violet-50 disabled:opacity-50">Save requirement version</button><p className="mt-2 text-xs text-[#777181]">{requirements.length} structured requirement(s). Saving preserves earlier opportunity and assessment versions.</p></div>}
       {assessment && <div className="mt-5 space-y-4">
         <div className="grid gap-3 sm:grid-cols-3"><div className="rounded-xl bg-[#F4F2F6] p-4"><p className="text-xs font-semibold uppercase text-[#777181]">Competitiveness alignment</p><p className="mt-1 text-2xl font-bold">{assessment.competitiveness.score}<span className="text-sm font-medium"> / 100</span></p><p className="text-sm capitalize text-[#777181]">{assessment.competitiveness.tier.replace(/_/g, " ")}</p></div>{(["MET", "NOT_MET", "UNKNOWN"] as const).map((status) => <div key={status} className="rounded-xl border border-[#EAE5F2] p-4"><p className="text-xs font-semibold uppercase text-[#777181]">Eligibility {status.replace(/_/g, " ")}</p><p className="mt-1 text-2xl font-bold">{assessment.eligibility.summary[status]}</p></div>)}</div>
-        <div className="rounded-xl border border-[#EAE5F2] p-4"><h3 className="font-semibold">Eligibility breakdown</h3><ul className="mt-3 space-y-3">{assessment.eligibility.requirements.map((entry, index) => <li key={index} className="border-t border-[#EEEAF3] pt-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><span className="font-semibold">{String((entry.requirement as Record<string, unknown>)?.original_text || "Requirement")}</span><span className="font-bold">{String(entry.status)}</span></div><p className="mt-1 text-[#777181]">{String(entry.explanation)}</p>{Array.isArray(entry.missing_information) && entry.missing_information.length > 0 && <p className="mt-1 text-amber-800">Missing: {entry.missing_information.map(String).join(", ")}</p>}</li>)}</ul></div>
+        <div className="rounded-xl border border-[#EAE5F2] p-4"><h3 className="font-semibold">Eligibility breakdown</h3><ul className="mt-3 space-y-3">{assessment.eligibility.requirements.map((entry, index) => <li key={index} className="border-t border-[#EEEAF3] pt-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><span className="font-semibold">{String((entry.requirement as Record<string, unknown>)?.original_text || "Requirement")}</span><span className="font-bold">{String(entry.status)}</span></div><p className="mt-1 text-[#777181]">{String(entry.explanation)}</p>{Array.isArray(entry.missing_information) && entry.missing_information.length > 0 && <p className="mt-1 text-sky-800">Missing: {entry.missing_information.map(String).join(", ")}</p>}</li>)}</ul></div>
         <div className="rounded-xl border border-[#EAE5F2] p-4"><h3 className="font-semibold">Alignment factors</h3><ul className="mt-2 grid gap-2 sm:grid-cols-2">{assessment.competitiveness.factors.map((factor) => <li key={String(factor.key)} className="rounded-lg bg-[#F9F8FA] p-3 text-sm"><div className="flex justify-between gap-3 font-semibold"><span>{String(factor.label)}</span><span>{String(factor.score)}/{String(factor.max_score)}</span></div><p className="mt-1 text-xs text-[#777181]">{String(factor.explanation)}</p></li>)}</ul><p className="mt-3 text-xs text-[#777181]">{assessment.competitiveness.notice}</p></div>
       </div>}
     </section>

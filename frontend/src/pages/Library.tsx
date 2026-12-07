@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { api } from "../lib/api";
+import SectionArtwork from "../components/SectionArtwork";
 import { UploadCloud, FileText, Sparkles, Trash2 } from "lucide-react";
 import { announceDeletedItem, REFRESH_EVENT } from "../lib/uiEvents";
 import type { FileSummary, Flashcard } from "../lib/contracts";
@@ -66,7 +67,7 @@ export default function Library() {
 
   return (
     <div className="px-4 py-5 pb-safe md:p-10 max-w-6xl mx-auto space-y-6 md:space-y-8">
-      <header className="border-b border-gray-200 pb-6"><h1 className="text-3xl font-black tracking-tight">Library & Study</h1></header>
+      <header className="flex items-center justify-between gap-4 border-b border-gray-200 pb-6"><h1 className="text-3xl font-black tracking-tight">Library & Study</h1><SectionArtwork variant="library" /></header>
 
       <div className="bg-white border-2 border-dashed border-gray-300 rounded-3xl p-6 md:p-10 text-center hover:border-[#7C3AED] transition-colors">
         <UploadCloud size={40} className="text-[#7C3AED] mx-auto mb-3" />

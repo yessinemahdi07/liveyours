@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Bell, CheckCheck, Clock3, Send } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
+import SectionArtwork from "../components/SectionArtwork";
 import type { InAppNotification, NotificationPreference, NotificationType } from "../lib/contracts";
 
 const CATEGORY_LABELS: Record<NotificationType, string> = {
@@ -123,6 +124,7 @@ export default function Notifications() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#211D2B]">Notifications</h1>
           <p className="mt-1 text-sm text-[#777181]">Choose which career updates appear here and which may be sent to Telegram.</p>
         </div>
+        <SectionArtwork variant="notifications" compact />
         <button type="button" onClick={() => void markAllRead()} disabled={busy || unreadCount === 0} className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#DCD5E7] bg-white px-3 text-sm font-semibold text-violet-800 disabled:opacity-50">
           <CheckCheck size={16} /> Mark all read
         </button>

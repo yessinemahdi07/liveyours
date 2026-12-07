@@ -4,6 +4,7 @@ import { ApiError, api } from "../lib/api";
 import ReactMarkdown from "react-markdown";
 import { useLocation, useParams, useNavigate } from "react-router-dom";
 import type { ChatMessage, ChatMode, PrivacySettings } from "../lib/contracts";
+import SectionArtwork from "../components/SectionArtwork";
 
 export default function AIChat() {
   const { id } = useParams();
@@ -98,7 +99,8 @@ export default function AIChat() {
     <div className="mobile-chat-height flex min-h-0 min-w-0 flex-col overflow-hidden bg-white md:m-6 md:h-full md:rounded-3xl md:border md:shadow-sm">
       {/* Mode Switcher */}
       <div className="bg-white border-b border-gray-100 p-2 sticky top-0 z-10">
-        {privacySettings && <p role="status" className={`mb-2 rounded-xl px-3 py-2 text-[11px] leading-4 ${privacySettings.cloud_ai_fallback ? "bg-amber-50 text-amber-800" : "bg-violet-50 text-emerald-800"}`}>
+        <div className="mb-2 flex items-center justify-between px-2"><p className="text-xs font-semibold text-[#625D70]">A space to think things through</p><SectionArtwork variant="chat" compact /></div>
+        {privacySettings && <p role="status" className={`mb-2 rounded-xl px-3 py-2 text-[11px] leading-4 ${privacySettings.cloud_ai_fallback ? "bg-sky-50 text-sky-800" : "bg-violet-50 text-emerald-800"}`}>
           {privacySettings.cloud_ai_fallback ? "Cloud fallback enabled: messages and therapist context may be sent to external AI providers when local AI is unavailable." : "Local-only AI: messages and personal context stay with your configured local model."}
         </p>}
         <div className="flex bg-[#F2F2F7] p-1 rounded-2xl gap-0.5">

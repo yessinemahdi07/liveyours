@@ -7,7 +7,7 @@ import type {
   CandidateProfile, CandidateProfileResponse, OpportunityRequirement, ReadinessAssessment, RoadmapAction,
   RegisteredOpportunitySource, OpportunitySourceRun,
   ApplicationEvent, ApplicationRecord, ApplicationStatus, ApplicationDocumentVersion, ApplicationDocumentType,
-  InAppNotification, NotificationPreference, NotificationType, BackgroundJob, BackgroundJobStatus, TelegramNotificationStatus,
+  InAppNotification, NotificationPreference, NotificationType, BackgroundJob, BackgroundJobStatus, BackgroundJobSummary, TelegramNotificationStatus,
 } from "./contracts";
 import { OPPORTUNITY_CATEGORIES } from "./opportunities";
 
@@ -328,9 +328,9 @@ export const api = {
     "/api/notifications/read-all", (value): value is { updated: number } => isRecord(value) && isNumber(value.updated),
     { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
   ),
-  getBackgroundJobs: () => requestObject<{ jobs: BackgroundJob[] }>(
-    "/api/background-jobs", (value): value is { jobs: BackgroundJob[] } => isRecord(value)
-      && Array.isArray(value.jobs) && value.jobs.every(isBackgroundJob),
+  getBackgroundJobs: () => requestObject<{ jobs: BackgroundJob[]; summary: BackgroundJobSummary }>(
+    "/api/background-jobs", (value): value is { jobs: BackgroundJob[]; summary: BackgroundJobSummary } => isRecord(value)
+      && Array.isArray(value.jobs) && value.jobs.every(isBackgroundJob) && isBackgroundJobSummary(value.summary),
   ),
   retryBackgroundJob: (id: number) => requestObject<{ job: BackgroundJob }>(
     `/api/background-jobs/${id}/retry`, (value): value is { job: BackgroundJob } => isRecord(value) && isBackgroundJob(value.job),
@@ -402,6 +402,12 @@ function isBackgroundJob(value: unknown): value is BackgroundJob {
     && isNumber(value.attempts) && isNumber(value.max_attempts) && isText(value.available_at)
     && isNullableText(value.last_error_code) && isText(value.created_at)
     && isNullableText(value.started_at) && isNullableText(value.finished_at) && isRecord(value.result);
+}
+
+function isBackgroundJobSummary(value: unknown): value is BackgroundJobSummary {
+  return isRecord(value) && isText(value.checked_at) && isNumber(value.queued) && isNumber(value.retry)
+    && isNumber(value.running) && isNumber(value.dead) && isNumber(value.succeeded_last_24h)
+    && isNullableText(value.last_succeeded_at);
 }
 
 function isCandidateProfileResponse(value: unknown): value is CandidateProfileResponse {

@@ -331,6 +331,16 @@ export interface BackgroundJob {
   result: Record<string, unknown>;
 }
 
+export interface BackgroundJobSummary {
+  checked_at: string;
+  queued: number;
+  retry: number;
+  running: number;
+  dead: number;
+  succeeded_last_24h: number;
+  last_succeeded_at: string | null;
+}
+
 export interface ApplicationEvent {
   id: number;
   event_type: "note" | "contact" | "interview" | "outcome" | "other";

@@ -13,7 +13,7 @@ import { monthKey } from "../lib/month";
 import { announceDeletedItem, REFRESH_EVENT } from "../lib/uiEvents";
 import type { ActivityLog, FinanceBreakdownItem, FinanceSummary, SleepLog, Task, Transaction, TripPlanResponse } from "../lib/contracts";
 
-const COLORS = ["#7C3AED", "#138A72", "#E19A45", "#6376D8", "#D77691"];
+const COLORS = ["#7C3AED", "#138A72", "#38A8C9", "#6376D8", "#D77691"];
 const emptyFinance: FinanceSummary = { monthly_balance: 0, expenses: 0, remaining: 0 };
 
 function errorMessage(error: unknown) {
@@ -458,7 +458,7 @@ export default function Dashboard() {
             <div className="mb-4 flex items-center justify-between"><div className="flex items-center gap-2"><Plane size={18} className="text-[#7C3AED]" /><h2 id="trip-title" className="font-semibold text-[#242132]">Trip to {destination}</h2></div><button type="button" onClick={() => setShowTrip(false)} aria-label="Close trip plan" className="grid h-9 w-9 place-items-center rounded-full text-[#777387] hover:bg-[#F4F2F7]"><X size={19} /></button></div>
             {tripLoading ? <div className="flex items-center gap-2 py-8 text-sm text-[#777387]"><LoaderCircle size={17} className="animate-spin" /> Working out a route and budget…</div> : <>
               {tripEstimate && <div className="mb-4 grid grid-cols-3 gap-2 rounded-2xl bg-[#F6F3FA] p-3 text-center"><div><p className="text-[10px] font-medium text-[#858092]">Round trip</p><p className="mt-1 text-sm font-semibold text-[#302C3D]">{tripEstimate.distance_km} km</p></div><div><p className="text-[10px] font-medium text-[#858092]">Fuel</p><p className="mt-1 text-sm font-semibold text-[#302C3D]">{tripEstimate.fuel_liters} L</p></div><div><p className="text-[10px] font-medium text-[#858092]">Fuel cost</p><p className="mt-1 text-sm font-semibold text-[#302C3D]">{formatMoney(tripEstimate.fuel_cost_tnd)}</p></div></div>}
-              {tripEstimate?.notice && <p role="status" className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">{tripEstimate.notice}</p>}
+              {tripEstimate?.notice && <p role="status" className="mb-3 rounded-xl bg-sky-50 px-3 py-2 text-xs leading-5 text-sky-800">{tripEstimate.notice}</p>}
               <div className="min-w-0 break-words text-sm leading-6 text-[#514B5E] [&_h1]:mb-2 [&_h1]:mt-4 [&_h1]:text-lg [&_h1]:font-bold [&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-base [&_h2]:font-bold [&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:font-semibold [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_li]:pl-0.5 [&_strong]:font-semibold [&_hr]:my-3 [&_hr]:border-[#EAE6F0] [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-violet-300 [&_blockquote]:pl-3 [&_blockquote]:text-[#777387] [&_table]:w-full [&_th]:border-b [&_th]:border-[#EAE6F0] [&_th]:px-2 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold [&_td]:border-b [&_td]:border-[#F1EEF5] [&_td]:px-2 [&_td]:py-2">
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
                   table: ({ children }) => <div className="my-3 max-w-full overflow-x-auto rounded-xl border border-[#EAE6F0]"><table className="min-w-[28rem] text-xs leading-5">{children}</table></div>,

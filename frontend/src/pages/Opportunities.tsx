@@ -31,7 +31,7 @@ const categoryTones: Record<OpportunityCategoryId, string> = {
   work: "bg-blue-50 text-blue-800 ring-blue-200",
   cdi: "bg-slate-100 text-slate-700 ring-slate-200",
   free_online_courses: "bg-cyan-50 text-cyan-800 ring-cyan-200",
-  scholarships: "bg-amber-50 text-amber-900 ring-amber-200",
+  scholarships: "bg-indigo-50 text-indigo-900 ring-indigo-200",
 };
 
 const categoryIcons: Record<OpportunityCategoryId, LucideIcon> = {
@@ -201,7 +201,7 @@ function CandidateCard({
                   <Sparkles size={12} aria-hidden="true" />
                   <span>AI type</span><span aria-hidden="true">·</span><span>{opportunityType}</span>
                 </span>
-                {deadlineText && <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 ring-1 ring-amber-200" title={`Deadline: ${deadlineText}`}>
+                {deadlineText && <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-900 ring-1 ring-sky-200" title={`Deadline: ${deadlineText}`}>
                   <CalendarDays size={13} aria-hidden="true" />Deadline {deadlineText}
                 </span>}
               </div>
@@ -286,7 +286,7 @@ function CandidateCard({
         </div>
       )}
 
-      {item.last_processing_error && <p role="status" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{item.last_processing_error.replace(/_/g, " ")}</p>}
+      {item.last_processing_error && <p role="status" className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-800">{item.last_processing_error.replace(/_/g, " ")}</p>}
       </div>
 
       <aside className="flex min-w-0 flex-col items-stretch gap-2 md:border-l md:border-[#EFECF4] md:pl-4">
@@ -299,9 +299,9 @@ function CandidateCard({
             {item.processing_status === "approved" && <ActionButton disabled={actionsLocked} onClick={onPromote}>Add to tracker</ActionButton>}
             {canReject && <ActionButton danger disabled={actionsLocked} onClick={onReject}>Reject</ActionButton>}
           </div>}
-          {duplicate && item.possible_duplicate_opportunity_id && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+          {duplicate && item.possible_duplicate_opportunity_id && <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-950">
             <p>Possible duplicate of <span className="font-semibold">{duplicate.title}</span>.</p>
-            <button type="button" disabled={actionsLocked} onClick={onMerge} className="mt-2 min-h-9 rounded-lg border border-amber-300 bg-white px-3 font-semibold disabled:opacity-50">Link to existing listing</button>
+            <button type="button" disabled={actionsLocked} onClick={onMerge} className="mt-2 min-h-9 rounded-lg border border-indigo-300 bg-white px-3 font-semibold disabled:opacity-50">Link to existing listing</button>
           </div>}
       </aside>
       </article>

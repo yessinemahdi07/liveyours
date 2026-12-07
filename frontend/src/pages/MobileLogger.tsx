@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { api } from "../lib/api";
+import SectionArtwork from "../components/SectionArtwork";
 import { Dumbbell, Footprints, BookOpen, Moon, Wallet, Trash2, Smartphone } from "lucide-react";
 import { announceDeletedItem, REFRESH_EVENT } from "../lib/uiEvents";
 import type { ActivityLog, ActivityType } from "../lib/contracts";
@@ -72,7 +73,7 @@ export default function MobileLogger() {
 
   return (
     <div className="p-4 max-w-md mx-auto space-y-4 pb-6 animate-in">
-      <h1 className="text-2xl font-black tracking-tight pt-2">Log Activity</h1>
+      <header className="flex items-center justify-between gap-3 pt-2"><h1 className="text-2xl font-black tracking-tight">Log Activity</h1><SectionArtwork variant="log" compact /></header>
 
       <div className="flex bg-[#E3E3E8] p-1 rounded-2xl gap-0.5 overflow-x-auto">
         {tabs.map((tab) => (

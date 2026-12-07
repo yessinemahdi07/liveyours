@@ -25,7 +25,9 @@ test("automation page displays persisted job outcomes and supports dead-job reco
   assert.match(page, /api\.getBackgroundJobs/);
   assert.match(page, /api\.retryBackgroundJob/);
   assert.match(page, /Telegram reminder/);
-  assert.match(page, /scheduler status is not yet connected/i);
+  assert.match(page, /Supabase Cron checks the durable queue every minute/i);
+  assert.match(page, /summary\.succeeded_last_24h/);
+  assert.match(page, /summary\.queued/);
   assert.match(page, /Needs attention/);
   assert.match(app, /path="\/automation"/);
   assert.match(app, /path="\/notifications"/);

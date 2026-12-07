@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff, LockKeyhole } from "lucide-react";
+import SectionArtwork from "../components/SectionArtwork";
 
 interface SignInProps {
   busy: boolean;
@@ -29,9 +30,12 @@ export default function SignIn({ busy, error, onSubmit }: SignInProps) {
         </header>
 
         <div className="mb-8">
-          <p className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#F7F4FC] px-3 py-1.5 text-xs font-semibold text-[#6C3BC1]">
+          <div className="mb-3 flex items-center justify-between gap-3">
+          <p className="inline-flex items-center gap-1.5 rounded-full bg-[#F7F4FC] px-3 py-1.5 text-xs font-semibold text-[#6C3BC1]">
             <LockKeyhole size={13} aria-hidden="true" /> Private to you
           </p>
+          <SectionArtwork variant="signin" compact />
+          </div>
           <h1 className="text-[2.35rem] font-semibold leading-[1.05] tracking-[-0.055em]">Make space for what matters.</h1>
           <p className="mt-3 text-[15px] leading-6 text-[#6F6A79]">Sign in to pick up where you left off.</p>
         </div>

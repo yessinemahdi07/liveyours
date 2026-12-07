@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../lib/api";
 import type { ApplicationRecord, ApplicationStatus, CanonicalOpportunity, ApplicationDocumentType, ApplicationDocumentVersion } from "../lib/contracts";
+import SectionArtwork from "../components/SectionArtwork";
 
 const STATUS_OPTIONS: Array<{ value: ApplicationStatus; label: string }> = [
   { value: "interested", label: "Interested" }, { value: "saved", label: "Saved" },
@@ -105,10 +106,13 @@ export default function Applications() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 pb-8 sm:p-6 lg:p-8">
-      <header>
+      <header className="flex items-center justify-between gap-4">
+        <div>
         <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Career workspace</p>
         <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#211D2B]">Applications</h1>
         <p className="mt-1 max-w-2xl text-sm leading-6 text-[#777181]">Keep deadlines, next steps, documents and conversations beside each opportunity. Status changes are records only; LiveYours never submits an application.</p>
+        </div>
+        <SectionArtwork variant="applications" />
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}

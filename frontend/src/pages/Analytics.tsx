@@ -4,6 +4,7 @@ import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { api } from "../lib/api";
+import SectionArtwork from "../components/SectionArtwork";
 import { REFRESH_EVENT } from "../lib/uiEvents";
 import type { AnalyticsResponse, FinanceSummary } from "../lib/contracts";
 
@@ -68,6 +69,7 @@ export default function Analytics() {
             <h1 className="text-[27px] font-semibold tracking-[-0.05em] sm:text-4xl">Your time, compounded.</h1>
             <p className="mt-1.5 text-sm text-[#817B8B]">A clear view of where your energy is going.</p>
           </div>
+          <SectionArtwork variant="analytics" compact />
           <div className="flex shrink-0 rounded-xl border border-[#E7E1EF] bg-white p-1 shadow-sm" role="group" aria-label="Analytics period">
             {(["week", "month"] as const).map((value) => <button key={value} type="button" onClick={() => { setLoading(true); setPeriod(value); }} aria-pressed={period === value} className={`min-h-10 rounded-lg px-3 text-xs font-semibold capitalize transition-colors sm:px-4 ${period === value ? "bg-[#7C3AED] text-white shadow-sm" : "text-[#777080] hover:bg-[#F5F0FF] hover:text-[#6C32D5]"}`}>{value === "week" ? "1W" : "1M"}</button>)}
           </div>
