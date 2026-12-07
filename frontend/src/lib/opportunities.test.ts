@@ -84,9 +84,11 @@ test("opportunities page and API keep paste intake accessible and non-fetching",
   assert.match(page, /role="alert"/);
   assert.match(page, /getOpportunityCategories/);
   assert.match(page, /createOpportunityIngestionBatch/);
-  assert.match(page, /Extract listing details/);
+  assert.doesNotMatch(page, /Extract listing details|Re-extract details/);
+  assert.match(page, /autoProcessCandidates/);
+  assert.match(page, /item\.error_code === "invalid_extraction"/);
   assert.match(api, /processOpportunityItem/);
-  assert.match(page, /Show original pasted excerpt/);
+  assert.doesNotMatch(page, /Show original pasted excerpt/);
   assert.match(page, /Edit details/);
   assert.match(page, /Add to opportunities/);
   assert.match(page, /Open opportunity website/);
@@ -107,6 +109,12 @@ test("saved intake candidates appear as listings with details, source links, and
   assert.match(page, /candidateProviderForReview/);
   assert.match(page, /candidateDescriptionPreview/);
   assert.match(page, /Voir plus/);
+  assert.match(page, /\{fullSourceText\}/);
+  assert.match(page, /label="Field"/);
+  assert.match(page, /label="Level"/);
+  assert.match(page, /label="Language requirements"/);
+  assert.match(page, /label="Funding"/);
+  assert.match(page, /Deadlines<\/p>/);
   assert.match(page, /label="Eligibility"/);
   assert.match(page, /Open opportunity website/);
   assert.match(page, /safeExternalOpportunityUrl/);

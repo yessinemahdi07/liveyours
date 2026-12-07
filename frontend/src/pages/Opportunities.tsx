@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import GlobalOpportunityExplorer from "../components/GlobalOpportunityExplorer";
@@ -59,13 +59,12 @@ function DeadlineSummary({ opportunity }: { opportunity: CanonicalOpportunity })
 }
 
 function CandidateCard({
-  item, sourceUrl, busy, duplicate, onProcess, onSave, onApprove, onReject, onPromote, onMerge,
+  item, sourceUrl, busy, duplicate, onSave, onApprove, onReject, onPromote, onMerge,
 }: {
   item: OpportunityIngestionItem;
   sourceUrl: string | null;
   busy: boolean;
   duplicate?: CanonicalOpportunity;
-  onProcess: () => void;
   onSave: (data: OpportunityExtractedData) => Promise<void>;
   onApprove: () => void;
   onReject: () => void;
@@ -118,8 +117,6 @@ function CandidateCard({
   };
 
   const actionsLocked = busy || saving || item.processing_status === "processing";
-  const canProcess = ["pending_review", "needs_correction", "failed"].includes(item.processing_status)
-    && item.processing_attempts < 5;
   const canReview = ["processed", "needs_correction", "pending_review"].includes(item.processing_status);
   const canApprove = ["processed", "needs_correction"].includes(item.processing_status);
   const canReject = !["processing", "promoted", "duplicate", "rejected"].includes(item.processing_status);
@@ -131,6 +128,7 @@ function CandidateCard({
   const opportunityType = [data.opportunity_type, data.level].filter(Boolean).join(" · ") || category?.label || "Type not classified";
   const description = data.description || item.candidate_description || item.original_excerpt;
   const descriptionPreview = candidateDescriptionPreview(description);
+  const fullSourceText = item.original_excerpt || description;
   const websiteUrl = safeExternalOpportunityUrl(data.application_url)
     ?? safeExternalOpportunityUrl(data.source_post_url)
     ?? safeExternalOpportunityUrl(sourceUrl)
@@ -152,28 +150,34 @@ function CandidateCard({
         <div className="mt-4 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
           <Detail label="Location" value={location} />
           <Detail label="Type" value={opportunityType} />
+          <Detail label="Field" value={data.field ?? "Not stated"} />
+          <Detail label="Level" value={data.level ?? "Not stated"} />
           {category && <Detail label="Category" value={category.label} />}
           <Detail label="Provider" value={provider || "Not stated in source"} />
           <div className="sm:col-span-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#777181]">Description</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#777181]">Description{item.provider_name ? " · AI summary" : ""}</p>
             <p className="mt-1 text-sm leading-6 text-[#514B5E]">{descriptionPreview || "Description not available yet."}</p>
-            {description.length > descriptionPreview.length && (
+            {fullSourceText.length > descriptionPreview.length && (
               <details className="mt-1 text-sm text-violet-800">
                 <summary className="min-h-8 w-fit cursor-pointer py-1 font-medium">Voir plus</summary>
-                <p className="whitespace-pre-wrap text-sm leading-6 text-[#514B5E]">{description}</p>
+                <p className="whitespace-pre-wrap text-sm leading-6 text-[#514B5E]">{fullSourceText}</p>
               </details>
             )}
           </div>
           <div className="sm:col-span-2"><Detail label="Eligibility" value={data.eligibility ?? "Not stated"} /></div>
           <Detail label="Funding" value={[data.funding, data.stipend, data.funding_coverage].filter(Boolean).join(" · ") || "Not stated"} />
-          <div className="sm:col-span-2">
-            <Detail label="Requirements" value={[...data.requirements, ...data.language_requirements].join(" · ") || "Not stated"} />
-          </div>
-          {data.deadlines.length > 0 && (
+          <div className="sm:col-span-2"><Detail label="Requirements" value={data.requirements.join(" · ") || "Not stated"} /></div>
+          <div className="sm:col-span-2"><Detail label="Language requirements" value={data.language_requirements.join(" · ") || "Not stated"} /></div>
+          {(data.deadlines.length > 0 || data.application_deadline || data.admission_deadline || data.funding_deadline || data.registration_deadline) && (
             <div className="sm:col-span-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-[#777181]">Deadlines</p>
               <ul className="mt-1 space-y-1 text-sm text-[#514B5E]">
-                {data.deadlines.map((deadline, index) => (
+                {(data.deadlines.length ? data.deadlines : [
+                  ...(data.application_deadline ? [{ deadline_type: "application", original_text: data.application_deadline, normalized_date: null, state: "unknown", verification_status: "unverified" }] : []),
+                  ...(data.admission_deadline ? [{ deadline_type: "admission", original_text: data.admission_deadline, normalized_date: null, state: "unknown", verification_status: "unverified" }] : []),
+                  ...(data.funding_deadline ? [{ deadline_type: "funding", original_text: data.funding_deadline, normalized_date: null, state: "unknown", verification_status: "unverified" }] : []),
+                  ...(data.registration_deadline ? [{ deadline_type: "registration", original_text: data.registration_deadline, normalized_date: null, state: "unknown", verification_status: "unverified" }] : []),
+                ]).map((deadline, index) => (
                   <li key={`${deadline.deadline_type}-${index}`}>
                     <span className="font-medium capitalize">{deadline.deadline_type}:</span> {deadline.original_text}
                     {deadline.normalized_date && ` · ${deadline.normalized_date}`}
@@ -258,13 +262,7 @@ function CandidateCard({
           <ul className="mt-1 space-y-1">{item.associated_urls.map((url) => <li key={url} className="break-all text-xs text-violet-800">{url}</li>)}</ul>
         </div>
       )}
-      <details className="mt-3 text-sm text-[#777181]">
-        <summary className="min-h-8 cursor-pointer py-1 font-medium">Show original pasted excerpt</summary>
-        <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[#F8F6FB] p-3 font-sans text-xs leading-5">{item.original_excerpt}</pre>
-      </details>
-
       {!editing && <div className="mt-4 flex flex-wrap gap-2">
-        {canProcess && <ActionButton disabled={actionsLocked} onClick={onProcess}>{item.processing_status === "failed" || item.processing_status === "needs_correction" ? "Re-extract details" : "Extract listing details"}</ActionButton>}
         {canReview && <ActionButton disabled={actionsLocked} onClick={() => setEditing(true)}>Edit details</ActionButton>}
         {canApprove && <ActionButton disabled={actionsLocked} onClick={onApprove}>Approve</ActionButton>}
         {item.processing_status === "approved" && <ActionButton disabled={actionsLocked} onClick={onPromote}>Add to opportunities</ActionButton>}
@@ -300,9 +298,18 @@ export default function Opportunities() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [autoProcessingItemId, setAutoProcessingItemId] = useState<number | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const pendingRequest = useRef<{ fingerprint: string; key: string } | null>(null);
+  const autoProcessingRef = useRef(false);
+  const autoProcessedIdsRef = useRef(new Set<number>());
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const refreshData = useCallback(async () => {
     const [categoryResult, batchResult, opportunityResult] = await Promise.all([
@@ -324,9 +331,58 @@ export default function Opportunities() {
     return () => { active = false; };
   }, [refreshData]);
 
-  const savedCandidates = batches.flatMap((batch) => batch.items.map((item) => ({ batchId: batch.batch.id, batchCreatedAt: batch.batch.created_at, sourceUrl: batch.batch.supplied_source_url, item })))
-    .filter(({ item }) => !["promoted", "rejected", "duplicate"].includes(item.processing_status));
-  savedCandidates.sort((left, right) => Date.parse(right.batchCreatedAt) - Date.parse(left.batchCreatedAt) || right.item.id - left.item.id);
+  const savedCandidates = useMemo(() => {
+    const candidates = batches.flatMap((batch) => batch.items.map((item) => ({ batchId: batch.batch.id, batchCreatedAt: batch.batch.created_at, sourceUrl: batch.batch.supplied_source_url, item })))
+      .filter(({ item }) => !["promoted", "rejected", "duplicate"].includes(item.processing_status));
+    candidates.sort((left, right) => Date.parse(right.batchCreatedAt) - Date.parse(left.batchCreatedAt) || right.item.id - left.item.id);
+    return candidates;
+  }, [batches]);
+
+  const autoProcessCandidates = useCallback(async (items: typeof savedCandidates) => {
+    const queue = items.filter(({ item }) =>
+      (item.processing_status === "pending_review"
+        || item.processing_status === "failed"
+        || (item.processing_status === "needs_correction" && item.error_code === "invalid_extraction"))
+      && item.processing_attempts < 5
+      && !autoProcessedIdsRef.current.has(item.id),
+    );
+    if (!queue.length || autoProcessingRef.current) return;
+
+    autoProcessingRef.current = true;
+    queue.forEach(({ item }) => autoProcessedIdsRef.current.add(item.id));
+    const completed = new Map<number, OpportunityIngestionItem>();
+    setErrorMessage("");
+    try {
+      for (const [index, candidate] of queue.entries()) {
+        if (!mountedRef.current) break;
+        setAutoProcessingItemId(candidate.item.id);
+        setStatusMessage(`Generating opportunity summaries and details · ${index + 1} of ${queue.length}…`);
+        const result = await api.processOpportunityItem(candidate.item.id);
+        completed.set(candidate.item.id, result.item);
+      }
+      if (mountedRef.current) {
+        setBatches((current) => current.map((batch) => ({
+          ...batch,
+          items: batch.items.map((item) => completed.get(item.id) ?? item),
+        })));
+        setStatusMessage(completed.size
+          ? `Automatic details completed for ${completed.size} listing${completed.size === 1 ? "" : "s"}. Check each card's source and confirm the facts before approval.`
+          : "Opportunity details are up to date.");
+      }
+    } catch (error) {
+      if (mountedRef.current) {
+        setErrorMessage(error instanceof Error ? error.message : "Automatic opportunity details could not be generated.");
+        setStatusMessage("Some listings still need opportunity details; they remain saved for review.");
+      }
+    } finally {
+      autoProcessingRef.current = false;
+      if (mountedRef.current) setAutoProcessingItemId(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isLoading && savedCandidates.length) void autoProcessCandidates(savedCandidates);
+  }, [autoProcessCandidates, isLoading, savedCandidates]);
   const updateBatch = async (batchId: number) => {
     const result = await api.getOpportunityIngestionBatch(batchId);
     setBatches((current) => [result, ...current.filter((candidate) => candidate.batch.id !== batchId)]);
@@ -389,7 +445,7 @@ export default function Opportunities() {
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#E9E5EF] pb-3">
           <div>
             <h2 id="listings-heading" className="text-xl font-semibold text-[#211D2B]">Opportunity listings</h2>
-            <p className="mt-1 text-sm text-[#777181]">Saved listings from your sources and past posts. Open the source, review the details, then approve a listing to add it to your tracker and map.</p>
+            <p className="mt-1 text-sm text-[#777181]">Saved listings are summarized and organized automatically. Check the source and opportunity details, then approve a listing to add it to your tracker and map.</p>
           </div>
           <span className="rounded-full border border-[#E8E2F1] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#655C75] shadow-[0_1px_2px_rgba(33,24,54,0.035)]">{savedCandidates.length} listings</span>
         </div>
@@ -399,9 +455,8 @@ export default function Opportunities() {
           <ol className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
             {savedCandidates.map(({ batchId, sourceUrl, item }) => (
               <CandidateCard
-                key={item.id} item={item} sourceUrl={sourceUrl} busy={busyId === item.id}
+                key={item.id} item={item} sourceUrl={sourceUrl} busy={busyId === item.id || autoProcessingItemId === item.id}
                 duplicate={opportunities.find((opportunity) => opportunity.id === item.possible_duplicate_opportunity_id)}
-                onProcess={() => void runAction(batchId, item.id, () => api.processOpportunityItem(item.id), "Listing processed. Review its facts before approval.")}
                 onSave={(data) => runAction(batchId, item.id, () => api.updateOpportunityItem(item.id, data), "Edits saved. Review the listing before approval.")}
                 onApprove={() => void runAction(batchId, item.id, () => api.approveOpportunityItem(item.id), "Listing approved. You can now add it to the tracker.")}
                 onReject={() => { if (window.confirm("Reject this listing? Its source record will remain saved.")) void runAction(batchId, item.id, () => api.rejectOpportunityItem(item.id), "Listing rejected; its source record remains saved."); }}

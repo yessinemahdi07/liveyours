@@ -7,6 +7,7 @@ from datetime import date
 from liveyours.opportunity_processing import (
     EXTRACTION_TIMEOUT_SECONDS,
     EXTRACTION_SCHEMA_VERSION,
+    OPPORTUNITY_EXTRACTION_SCHEMA,
     build_extraction_messages,
     city_is_explicit,
     find_possible_duplicate,
@@ -140,6 +141,18 @@ class OpportunityExtractionSchemaTests(unittest.TestCase):
         self.assertIn("verbatim", prompt)
         for field in ("eligibility", "requirements", "funding", "language requirements", "institution"):
             self.assertIn(field, prompt)
+
+    def test_prompt_requests_a_bounded_role_summary_and_schema_caps_its_length(self):
+        prompt = build_extraction_messages("A source notice", [])[0]["content"].lower()
+        self.assertIn("one to three sentences", prompt)
+        self.assertIn("marketing", prompt)
+        self.assertEqual(OPPORTUNITY_EXTRACTION_SCHEMA["properties"]["description"]["maxLength"], 600)
+
+    def test_extraction_rejects_oversized_description_instead_of_storing_a_long_card_body(self):
+        payload = valid_result()
+        payload["description"] = "role detail " * 60
+        with self.assertRaises(ValueError):
+            validate_extracted_opportunity(payload)
 
     def test_extraction_discards_city_not_explicitly_paired_with_country_in_source(self):
         payload = valid_result()
