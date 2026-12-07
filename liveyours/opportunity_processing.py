@@ -302,10 +302,22 @@ def _completion_content(response: object) -> tuple[str, dict]:
 
 
 def _parse_model_json(content: str) -> dict:
+    text = str(content or "").strip()
     try:
-        value = json.loads(content)
-    except json.JSONDecodeError as exc:
-        raise OpportunityExtractionError("Model output was not valid JSON.") from exc
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        # Some chat models wrap otherwise valid JSON in a code fence or a short
+        # preamble. Decode exactly one object, then let the strict schema
+        # validator reject extra/missing fields and unsupported values.
+        start = text.find("{")
+        if start < 0:
+            raise OpportunityExtractionError("Model output was not valid JSON.")
+        try:
+            value, end = json.JSONDecoder().raw_decode(text[start:])
+        except json.JSONDecodeError as exc:
+            raise OpportunityExtractionError("Model output was not valid JSON.") from exc
+        if text[start + end:].strip().strip("`").strip():
+            raise OpportunityExtractionError("Model output contained text outside the JSON object.")
     if not isinstance(value, dict):
         raise OpportunityExtractionError("Model output was not a JSON object.")
     return value

@@ -180,6 +180,24 @@ class OpportunityExtractionSchemaTests(unittest.TestCase):
         self.assertEqual(result["provider"], "ollama")
         self.assertLessEqual(calls[0][0]["max_tokens"], 1600)
 
+    def test_extraction_accepts_a_fenced_json_object_and_still_validates_fields(self):
+        response = "Here is the extracted record:\n```json\n" + json.dumps(valid_result()) + "\n```"
+
+        def complete(_payload, **_kwargs):
+            return {"choices": [{"message": {"content": response}}]}
+
+        result = process_candidate_text("A PhD notice", complete, [])
+        self.assertEqual(result["data"]["category_id"], "phd")
+
+    def test_extraction_rejects_arbitrary_text_after_json_object(self):
+        response = json.dumps(valid_result()) + " This extra text must not be accepted."
+
+        def complete(_payload, **_kwargs):
+            return {"choices": [{"message": {"content": response}}]}
+
+        with self.assertRaisesRegex(ValueError, "outside the JSON object"):
+            process_candidate_text("A PhD notice", complete, [])
+
     def test_extraction_uses_validated_json_prompt_without_provider_specific_schema(self):
         calls = []
 
