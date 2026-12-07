@@ -49,6 +49,10 @@ React + Vite static bundle ── same-origin JSON API ── Flask application
                                                          │
                                 local: Ollama → OmniRoute → FreeLLMAPI → cloud fallbacks
                                 hosted: Cloudflare → Groq → NVIDIA NIM → Gemini → OpenRouter → LLM7
+
+MCP host / coding agent → local stdio server (integrations/liveyours-mcp)
+                         → HTTPS + dedicated opportunities:read token
+                         → Flask read-only MCP routes (/api/mcp/v1/*)
 ```
 
 The Render service serves both the API and compiled frontend. Its custom domain reaches Render directly, so sign-in, logging, and database-backed records do not depend on the development PC or OmniRoute. Render is configured for manual deploys. The current Render Free instance can sleep while idle and take time to wake; it is reachable without the PC, but it is not guaranteed to stay warm. A local `.env` does not configure Render: set provider secrets and `CLOUD_AI_FALLBACK=true` in Render's environment settings, then deploy, before hosted AI can use them while the PC is off.
@@ -63,7 +67,9 @@ The gateway routes eight task types, with per-task order overrides through `AI_R
 
 Run `python -m liveyours.ai.smoke_test` for one short synthetic completion per configured provider, or pass `--provider cloudflare_workers_ai` / `--provider sambanova`. It never prints credential values. A `PASS` is one successful request, not a guarantee of continuing quota or availability. Do not use private CV content for provider smoke checks.
 
-Browser authentication uses a signed, HTTP-only, SameSite=Lax session cookie; production cookies are Secure. `/healthz` and the sign-in/session bootstrap endpoints are public, while private API routes require an authenticated session. The app remains single-user with one shared login and a privileged server-side database connection.
+Browser authentication uses a signed, HTTP-only, SameSite=Lax session cookie; production cookies are Secure. `/healthz` and the sign-in/session bootstrap endpoints are public, while private API routes require an authenticated session. The app remains single-user with one shared login and a server-side PostgreSQL runtime role. It has no per-user row ownership or multi-tenant isolation.
+
+The optional MCP server is a separate local stdio process. It exposes read-only search, detail, and category tools for promoted opportunities. Its backend routes accept only `LIVEYOURS_MCP_OPPORTUNITIES_READ_TOKEN` and only on those read endpoints; the token does not authenticate browser APIs or grant access to candidate profiles, applications, documents, or writes. The token is static and must be rotated through environment configuration. This is scoped bearer-token access, not OAuth2/OBO/M2M.
 
 ## Stack
 
@@ -74,11 +80,25 @@ Browser authentication uses a signed, HTTP-only, SameSite=Lax session cookie; pr
 
 ## Local development
 
-1. Copy `.env.example` to `.env` and fill in local values. Never commit `.env` or real user data.
-2. Install Python packages with `python -m pip install -r requirements.txt`.
-3. Install frontend packages with `cd frontend && npm ci`.
-4. Build the UI with `npm run build`, then return to the repository root and start Flask with `python app.py`. Schema changes require a separate, intentional migration command; see `DEPLOYMENT.md`.
-5. Ensure PostgreSQL is available and Tesseract is installed if you want OCR locally.
+Docker Compose is the recommended local path. Docker Desktop's Linux engine must be running.
+
+1. Copy `.env.example` to `.env`; set a local `APP_PASSWORD`, `SESSION_SECRET_KEY`, and long random `LOCAL_POSTGRES_PASSWORD`. Do not set the Compose database URL to Supabase. Compose overrides `DATABASE_URL` to local PostgreSQL and clears `MIGRATION_DATABASE_URL` in the app container.
+2. Start the local database: `docker compose up -d db`.
+3. Apply local schema migrations explicitly: `docker compose --profile tools run --rm migrate`.
+4. Build and start the app: `docker compose up --build app`; open `http://127.0.0.1:10000`.
+5. Stop with `docker compose down`. The named PostgreSQL volume is retained; do not add `-v` unless intentionally deleting local data.
+
+Compose binds both services to loopback. The app container runs as non-root, drops Linux capabilities, uses a read-only root filesystem, and has temporary `/tmp`. The local database uses its bootstrap account for migrations; production uses separate runtime and migration URLs, described in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+For host-based development, install Python packages from `requirements.txt`, run `npm ci` and `npm run build` in `frontend`, provide PostgreSQL and environment variables, apply `python migrations.py` with `MIGRATION_DATABASE_URL`, then start Flask/Gunicorn. OCR uses Tesseract.
+
+## MCP server
+
+The MCP server uses the official TypeScript SDK and stdio transport. Build with `cd integrations/liveyours-mcp && npm ci && npm run build`. Configure `LIVEYOURS_API_ORIGIN` with the LiveYours HTTPS origin and `LIVEYOURS_MCP_OPPORTUNITIES_READ_TOKEN` with a random token of at least 32 characters in both the hosting environment and MCP host's protected environment. Do not commit the token or put it in a checked-in client config.
+
+The MCP host launches `node <absolute-repository-path>/integrations/liveyours-mcp/dist/index.js` and passes those two environment variables. Tool names and schemas are in `integrations/liveyours-mcp/src/index.ts`. Until the scoped token is configured in the hosting service, the MCP API returns `503` by design.
+
+Available tools are `search_opportunities` (optional text, country, category and 1–20 limit), `get_opportunity` (positive numeric ID), and `list_opportunity_types` (no input). The server makes HTTPS GET requests only to `/api/mcp/v1/*`, rejects redirects, uses a 10-second timeout, and writes bounded error categories to stderr without request data. The backend repeats authorization and input checks.
 
 ## AI coding agents
 
@@ -96,13 +116,20 @@ The production Docker image installs Tesseract and builds the frontend itself. S
 python -m unittest discover -s tests -v
 cd frontend
 npm ci
+npm test
 npm run build
 npm run lint
 npm audit --omit=dev --audit-level=high
+cd ..\integrations\liveyours-mcp
+npm ci
+npm test
+npm run build
 ```
+
+GitHub Actions runs frontend lint/tests/build, MCP tests/build, and backend compilation/tests on branch pushes and pull requests.
 
 The backend tests use mocked database and AI boundaries; they do not replace a signed-in production smoke test. Before a public demo, verify the authenticated app, logging, document upload, and AI fallback using synthetic data.
 
 ## Before inviting other users
 
-The current app uses one shared application login and a privileged server-side database connection. It has no per-user identity, tenancy model, or user-scoped row authorization. Sign-in and HTTP Basic credential attempts are throttled in memory after 10 failures in five minutes; the throttle resets when the service restarts and is scoped to the single Gunicorn worker. A public multi-user launch requires individual authentication, row ownership and authorization, account recovery, distributed request throttling, data export/deletion flows, and a documented retention policy. Treat this deployment as a personal project until those controls exist.
+The current app uses one shared application login and a server-side PostgreSQL runtime role. It has no per-user identity, tenancy model, or user-scoped row authorization. Sign-in and HTTP Basic credential attempts are throttled in memory after 10 failures in five minutes; the throttle resets when the service restarts and is scoped to the single Gunicorn worker. A public multi-user launch requires individual authentication, row ownership and authorization, account recovery, distributed request throttling, data export/deletion flows, and a documented retention policy. Treat this deployment as a personal project until those controls exist.

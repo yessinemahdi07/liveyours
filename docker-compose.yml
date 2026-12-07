@@ -1,0 +1,59 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: liveyours
+      POSTGRES_USER: liveyours
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env first}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - liveyours_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U liveyours -d liveyours"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      PORT: "10000"
+      DATABASE_URL: postgresql://liveyours:${LOCAL_POSTGRES_PASSWORD}@db:5432/liveyours
+      MIGRATION_DATABASE_URL: ""
+      LOCAL_POSTGRES_PASSWORD: ""
+    ports:
+      - "127.0.0.1:10000:10000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    depends_on:
+      db:
+        condition: service_healthy
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://liveyours:${LOCAL_POSTGRES_PASSWORD}@db:5432/liveyours
+      MIGRATION_DATABASE_URL: postgresql://liveyours:${LOCAL_POSTGRES_PASSWORD}@db:5432/liveyours
+    command: ["python", "migrations.py"]
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  liveyours_postgres:

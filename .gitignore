@@ -38,6 +38,8 @@ token.json
 node_modules/
 frontend/dist/
 frontend/node_modules/
+integrations/liveyours-mcp/node_modules/
+integrations/liveyours-mcp/dist/
 *.tsbuildinfo
 
 # OS

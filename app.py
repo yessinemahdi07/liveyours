@@ -9,6 +9,7 @@ import secrets
 import uuid
 import threading
 import time
+from liveyours.structured_logging import configure_structured_logging
 from io import BytesIO
 from contextlib import contextmanager
 import psycopg2
@@ -91,6 +92,7 @@ from liveyours.env_check import session_secret_is_adequate
 
 load_dotenv()
 app = Flask(__name__, static_folder='frontend/dist')
+configure_structured_logging()
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_DOCUMENT_PAGES = 50
 MAX_STORED_DOCUMENT_CHARS = 30_000
@@ -109,6 +111,9 @@ app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_BYTES
 APP_USERNAME = os.environ.get("APP_USERNAME", "liveyours")
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 SESSION_SECRET_KEY = os.environ.get("SESSION_SECRET_KEY", "")
+LIVEYOURS_MCP_OPPORTUNITIES_READ_TOKEN = os.environ.get(
+    "LIVEYOURS_MCP_OPPORTUNITIES_READ_TOKEN", ""
+).strip()
 _LOGIN_THROTTLE_SETTINGS, LOGIN_THROTTLE_CONFIG_ERRORS = settings_from_environment()
 LOGIN_FAILURE_LIMIT = _LOGIN_THROTTLE_SETTINGS.limit
 LOGIN_FAILURE_WINDOW_SECONDS = _LOGIN_THROTTLE_SETTINGS.window_seconds
@@ -214,12 +219,39 @@ def scheduler_request_is_authorized():
         SCHEDULER_SHARED_SECRET, token.strip()
     )
 
+
+def mcp_opportunities_read_request_is_authorized():
+    """Authorize only the read-only opportunity MCP endpoints with their own token."""
+    if request.method != "GET" or not LIVEYOURS_MCP_OPPORTUNITIES_READ_TOKEN:
+        return False
+    if len(LIVEYOURS_MCP_OPPORTUNITIES_READ_TOKEN) < 32:
+        return False
+    path_is_in_scope = (
+        request.path in {
+            "/api/mcp/v1/opportunities",
+            "/api/mcp/v1/opportunity-types",
+        }
+        or bool(re.fullmatch(r"/api/mcp/v1/opportunities/[1-9][0-9]*", request.path))
+    )
+    if not path_is_in_scope:
+        return False
+    scheme, separator, token = request.headers.get("Authorization", "").partition(" ")
+    return bool(separator and scheme.lower() == "bearer") and hmac.compare_digest(
+        token.strip(), LIVEYOURS_MCP_OPPORTUNITIES_READ_TOKEN
+    )
+
 @app.before_request
 def require_dashboard_auth():
     if request.path in {"/healthz", "/api/auth/session", "/api/auth/login"}:
         return None
     if scheduler_request_is_authorized():
         return None
+    if request.path.startswith("/api/mcp/v1/"):
+        if mcp_opportunities_read_request_is_authorized():
+            return None
+        if not LIVEYOURS_MCP_OPPORTUNITIES_READ_TOKEN:
+            return jsonify({"error": "Scoped MCP access is not configured."}), 503
+        return jsonify({"error": "Scoped MCP access is not authorized."}), 401
     # Serve the public application shell so the React sign-in screen can render.
     # All private data remains behind this check at the API boundary.
     if not request.path.startswith("/api/"):
@@ -2817,6 +2849,130 @@ def list_opportunities():
         return jsonify({"opportunities": opportunities})
     except Exception:
         return jsonify({"error": "Opportunities are temporarily unavailable."}), 503
+
+
+@app.route('/api/mcp/v1/opportunity-types', methods=['GET'])
+def mcp_list_opportunity_types():
+    """Read-only, explicitly scoped MCP view of opportunity categories."""
+    return jsonify({"categories": [
+        {"id": category_id, "label": label}
+        for category_id, label in CATEGORY_SECTIONS
+    ]})
+
+
+def _mcp_opportunity_select():
+    """Return a bounded public-opportunity projection without candidate data."""
+    return """SELECT o.id, LEFT(o.title, 300) AS title,
+                     LEFT(COALESCE(o.description, ''), 1200) AS description,
+                     LEFT(COALESCE(o.organization, ''), 200) AS organization,
+                     LEFT(COALESCE(o.country, ''), 100) AS country,
+                     LEFT(COALESCE(o.location_city, ''), 100) AS location_city,
+                     LEFT(COALESCE(o.opportunity_type, ''), 100) AS opportunity_type,
+                     LEFT(COALESCE(o.level, ''), 100) AS level,
+                     LEFT(COALESCE(o.field, ''), 200) AS field,
+                     LEFT(COALESCE(o.funding_type, ''), 100) AS funding_type,
+                     o.stipend_available,
+                     LEFT(COALESCE(o.stipend_details, ''), 500) AS stipend_details,
+                     LEFT(COALESCE(o.coverage, ''), 500) AS coverage,
+                     LEFT(COALESCE(o.eligibility_requirements, ''), 1200) AS eligibility_requirements,
+                     LEFT(COALESCE(o.requirements, ''), 2000) AS requirements,
+                     LEFT(COALESCE(o.language_requirements, ''), 1000) AS language_requirements,
+                     o.application_url,
+                     o.official_source_url, o.availability_status, o.verification_status,
+                     COALESCE((SELECT array_agg(l.category_id ORDER BY l.category_id)
+                               FROM opportunity_category_links l
+                               WHERE l.opportunity_id = o.id), ARRAY[]::TEXT[]) AS categories,
+                     COALESCE((SELECT json_agg(deadline_row.payload)
+                               FROM (SELECT json_build_object(
+                                           'type', d.deadline_type,
+                                           'date', d.deadline_date,
+                                           'at', d.deadline_at,
+                                           'state', d.deadline_state,
+                                           'verification_status', d.verification_status
+                                         ) AS payload
+                                     FROM opportunity_deadlines d
+                                     WHERE d.opportunity_id = o.id AND d.is_current
+                                     ORDER BY d.deadline_date NULLS LAST, d.id
+                                     LIMIT 20) deadline_row), '[]'::json) AS deadlines
+              FROM opportunities o"""
+
+
+@app.route('/api/mcp/v1/opportunities', methods=['GET'])
+def mcp_search_opportunities():
+    category = request.args.get("category", "").strip()
+    country = request.args.get("country", "").strip()
+    query = request.args.get("q", "").strip()
+    limit_text = request.args.get("limit", "20")
+    offset_text = request.args.get("offset", "0")
+    category_ids = {item[0] for item in CATEGORY_SECTIONS}
+    if category and category not in category_ids:
+        return jsonify({"error": "Unknown opportunity category."}), 400
+    if len(country) > 100 or len(query) > 120:
+        return jsonify({"error": "Search filters exceed the allowed length."}), 400
+    try:
+        limit = int(limit_text)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Limit must be an integer between 1 and 20."}), 400
+    if not 1 <= limit <= 20:
+        return jsonify({"error": "Limit must be an integer between 1 and 20."}), 400
+    try:
+        offset = int(offset_text)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Offset must be an integer between 0 and 1000."}), 400
+    if not 0 <= offset <= 1000:
+        return jsonify({"error": "Offset must be an integer between 0 and 1000."}), 400
+
+    category_value = category or None
+    country_value = country or None
+    query_value = query or None
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    _mcp_opportunity_select() + """
+                    WHERE (%s IS NULL OR EXISTS (
+                        SELECT 1 FROM opportunity_category_links l
+                        WHERE l.opportunity_id = o.id AND l.category_id = %s
+                    ))
+                      AND (%s IS NULL OR o.country ILIKE %s)
+                      AND (%s IS NULL OR POSITION(LOWER(%s) IN LOWER(CONCAT_WS(
+                          ' ', o.title, o.description, o.organization, o.country,
+                          o.location_city, o.opportunity_type, o.field, o.level
+                      ))) > 0)
+                    ORDER BY o.updated_at DESC, o.id DESC LIMIT %s OFFSET %s""",
+                    (category_value, category_value, country_value,
+                     f"%{country_value}%" if country_value else None,
+                     query_value, query_value, limit + 1, offset),
+                )
+                opportunities = [dict(row) for row in cur.fetchall()]
+        has_more = len(opportunities) > limit
+        opportunities = opportunities[:limit]
+        return jsonify({
+            "opportunities": opportunities,
+            "count": len(opportunities),
+            "limit": limit,
+            "offset": offset,
+            "has_more": has_more,
+        })
+    except Exception:
+        return jsonify({"error": "MCP opportunity search is temporarily unavailable."}), 503
+
+
+@app.route('/api/mcp/v1/opportunities/<int:opportunity_id>', methods=['GET'])
+def mcp_get_opportunity(opportunity_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    _mcp_opportunity_select() + " WHERE o.id = %s",
+                    (opportunity_id,),
+                )
+                row = cur.fetchone()
+        if not row:
+            return jsonify({"error": "Opportunity not found."}), 404
+        return jsonify({"opportunity": dict(row)})
+    except Exception:
+        return jsonify({"error": "MCP opportunity lookup is temporarily unavailable."}), 503
 
 # --- TASKS ---
 @app.route('/api/tasks', methods=['GET'])
