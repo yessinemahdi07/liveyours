@@ -147,7 +147,7 @@ function CandidateCard({
           <Detail label="Location" value={location} />
           <Detail label="Type" value={opportunityType} />
           {category && <Detail label="Category" value={category.label} />}
-          <Detail label="Institution / employer" value={data.host_institution || "Not stated"} />
+          <Detail label="Provider" value={data.host_institution || "Not stated"} />
           <div className="sm:col-span-2"><Detail label="Description" value={description || "Description not available yet."} /></div>
           <div className="sm:col-span-2"><Detail label="Eligibility" value={data.eligibility ?? "Not stated"} /></div>
           <Detail label="Funding" value={[data.funding, data.stipend, data.funding_coverage].filter(Boolean).join(" · ") || "Not stated"} />
@@ -443,7 +443,10 @@ export default function Opportunities() {
                         ?? safeExternalOpportunityUrl(opportunity.official_source_url);
                       return <li key={opportunity.id} className="border-t border-[#F0EDF4] pt-3">
                         <p className="text-sm font-semibold text-[#342E40]">{opportunity.title}</p>
-                        <p className="mt-1 text-xs text-[#777181]">{[opportunity.organization, opportunity.country].filter(Boolean).join(" · ") || "Institution and country not stated"}</p>
+                        <div className="mt-2 space-y-1 text-xs">
+                          <p className="text-[#514B5E]"><span className="font-semibold text-[#777181]">Provider</span> · {opportunity.organization || "Not stated"}</p>
+                          <p className="text-[#514B5E]"><span className="font-semibold text-[#777181]">Location</span> · {[opportunity.location_city, opportunity.country].filter(Boolean).join(", ") || "Not specified"}</p>
+                        </div>
                         {opportunity.description && <p className="mt-2 line-clamp-3 text-xs leading-5 text-[#514B5E]">{opportunity.description}</p>}
                         <DeadlineSummary opportunity={opportunity} />
                         <div className="mt-3 flex flex-wrap gap-2">

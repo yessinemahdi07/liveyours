@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import type { OpportunityExtractedData } from "./contracts.ts";
+import type { CanonicalOpportunity } from "./contracts.ts";
 import { OPPORTUNITY_CATEGORIES, candidateTitleForReview, candidateStatusLabel, normalizeOpportunityExtractedData, safeExternalOpportunityUrl } from "./opportunities.ts";
+import { buildCityClusters, buildCityPoints, fitMapToCityClusters } from "./opportunity-map.ts";
 
 const frontendRoot = new URL("../../", import.meta.url);
 
@@ -157,9 +159,15 @@ test("worldwide explorer stays on Opportunities while source management is separ
   assert.doesNotMatch(explorer, /GLOBAL_OPPORTUNITY_SOURCES|Curated source directory/);
   assert.match(explorer, /world-atlas\/countries-110m\.json/);
   assert.match(explorer, /<ZoomableGroup/);
-  assert.match(explorer, /Reviewed postings geocoded to a city/);
+  assert.match(explorer, /Confirmed city-level locations/);
   assert.match(explorer, /Not pinned · city not confirmed/);
   assert.match(explorer, /buildCityPoints\(kindFilteredOpportunities\)/);
+  assert.match(explorer, /buildCityClusters\(cityPoints\)/);
+  assert.match(explorer, /fitMapToCityClusters\(cityClusters\)/);
+  assert.match(explorer, /Opportunity map/);
+  assert.match(explorer, /Fit locations/);
+  assert.match(explorer, /Provider ·/);
+  assert.match(explorer, /Location ·/);
   assert.doesNotMatch(explorer, /destinationCountries/);
   assert.doesNotMatch(explorer, /GLOBAL_OPPORTUNITY_SOURCES|Curated source directory/);
   assert.doesNotMatch(explorer, /fetch\(/);
@@ -171,6 +179,64 @@ test("world map exposes opportunity-kind checkboxes and filters pins by selected
   assert.match(explorer, /type="checkbox"/);
   assert.match(explorer, /selectedKinds/);
   assert.match(explorer, /buildCityPoints\(kindFilteredOpportunities\)/);
+});
+
+test("every opportunity card labels its provider and city-level location explicitly", async () => {
+  const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
+  const explorer = await readFile(new URL("src/components/GlobalOpportunityExplorer.tsx", frontendRoot), "utf8");
+  assert.match(page, /Detail label="Provider"/);
+  assert.match(page, /<span className="font-semibold text-\[#777181\]">Provider<\/span>/);
+  assert.match(page, /<span className="font-semibold text-\[#777181\]">Location<\/span>/);
+  assert.match(explorer, /Provider ·/);
+  assert.match(explorer, /Location ·/);
+});
+
+function mapOpportunity(id: number, city: string, country: string, latitude: number, longitude: number): CanonicalOpportunity {
+  return {
+    id, title: `Security role ${id}`, organization: `Provider ${id}`, country, location_city: city,
+    location_latitude: latitude, location_longitude: longitude,
+    official_source_url: "https://jobs.example.org/role", category_id: "work",
+  } as CanonicalOpportunity;
+}
+
+test("map clusters nearby confirmed cities without losing provider or city details", () => {
+  const opportunities = [
+    mapOpportunity(1, "Copenhagen", "Denmark", 55.6867, 12.5701),
+    mapOpportunity(2, "Kongens Lyngby", "Denmark", 55.7719, 12.5051),
+    mapOpportunity(3, "Toronto", "Canada", 43.6532, -79.3832),
+  ];
+  const cityPoints = buildCityPoints(opportunities);
+  const clusters = buildCityClusters(cityPoints);
+
+  assert.equal(cityPoints.length, 3);
+  assert.equal(clusters.length, 2);
+  const denmark = clusters.find((cluster) => cluster.country === "Denmark");
+  assert.ok(denmark);
+  assert.deepEqual(denmark.points.map((point) => point.city), ["Copenhagen", "Kongens Lyngby"]);
+  assert.deepEqual(denmark.opportunities.map((opportunity) => opportunity.organization), ["Provider 1", "Provider 2"]);
+});
+
+test("map auto-fit centers confirmed locations and returns to the world when there are none", () => {
+  const clusters = buildCityClusters(buildCityPoints([
+    mapOpportunity(1, "Copenhagen", "Denmark", 55.6867, 12.5701),
+    mapOpportunity(2, "Toronto", "Canada", 43.6532, -79.3832),
+  ]));
+  const fit = fitMapToCityClusters(clusters);
+  assert.ok(fit.zoom > 1);
+  assert.ok(fit.zoom <= 8);
+  assert.ok(Math.abs(fit.center[0] - ((12.5701 - 79.3832) / 2)) < 1);
+  assert.ok(Math.abs(fit.center[1] - ((55.6867 + 43.6532) / 2)) < 1);
+  assert.deepEqual(fitMapToCityClusters([]), { center: [0, 6], zoom: 1 });
+});
+
+test("map auto-fit chooses the short route across the international date line", () => {
+  const clusters = buildCityClusters(buildCityPoints([
+    mapOpportunity(1, "Suva", "Fiji", -18.1248, 178.4501),
+    mapOpportunity(2, "Apia", "Samoa", -13.8333, -171.75),
+  ]));
+  const fit = fitMapToCityClusters(clusters);
+  assert.ok(Math.abs(fit.center[0]) > 160);
+  assert.equal(fit.zoom, 8);
 });
 
 test("source registry has quick search and type filters for its long list", async () => {
