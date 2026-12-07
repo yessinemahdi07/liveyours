@@ -180,19 +180,16 @@ class OpportunityExtractionSchemaTests(unittest.TestCase):
         self.assertEqual(result["provider"], "ollama")
         self.assertLessEqual(calls[0][0]["max_tokens"], 1600)
 
-    def test_json_prompt_fallback_only_when_no_configured_provider_supports_schema(self):
+    def test_extraction_uses_validated_json_prompt_without_provider_specific_schema(self):
         calls = []
 
         def complete(payload, **kwargs):
             calls.append(payload)
-            if "response_format" in payload:
-                raise NoEligibleProviderError("No configured provider supports this response format")
             return {"choices": [{"message": {"content": json.dumps(valid_result())}}]}
 
         result = process_candidate_text("A PhD notice", complete, [])
-        self.assertEqual(len(calls), 2)
-        self.assertIn("response_format", calls[0])
-        self.assertNotIn("response_format", calls[1])
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("response_format", calls[0])
         self.assertEqual(result["data"]["category_id"], "phd")
 
     def test_provider_failure_does_not_trigger_second_ai_request(self):
@@ -206,15 +203,13 @@ class OpportunityExtractionSchemaTests(unittest.TestCase):
             process_candidate_text("Candidate", fail, [])
         self.assertEqual(len(calls), 1)
 
-    def test_schema_fallback_and_repair_share_one_extraction_time_budget(self):
+    def test_repair_shares_one_extraction_time_budget(self):
         now = [100.0]
         timeouts = []
 
         def complete(payload, timeout, **_kwargs):
             timeouts.append(timeout)
             if len(timeouts) == 1:
-                raise NoEligibleProviderError("No provider supports schema")
-            if len(timeouts) == 2:
                 now[0] += 22
                 return {"choices": [{"message": {"content": "not json"}}]}
             return {"choices": [{"message": {"content": json.dumps(valid_result())}}]}
@@ -222,10 +217,9 @@ class OpportunityExtractionSchemaTests(unittest.TestCase):
         with patch("liveyours.opportunity_processing.time.monotonic", side_effect=lambda: now[0]):
             process_candidate_text("Candidate", complete, [])
 
-        self.assertEqual(len(timeouts), 3)
+        self.assertEqual(len(timeouts), 2)
         self.assertEqual(timeouts[0], EXTRACTION_TIMEOUT_SECONDS)
-        self.assertLessEqual(timeouts[1], EXTRACTION_TIMEOUT_SECONDS)
-        self.assertLessEqual(timeouts[2], 3)
+        self.assertLessEqual(timeouts[1], 3)
 
 
 class OpportunityDeadlineTests(unittest.TestCase):

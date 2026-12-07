@@ -312,7 +312,13 @@ def _parse_model_json(content: str) -> dict:
 
 
 def process_candidate_text(candidate_text: str, complete, source_urls: list[str] | tuple[str, ...], *, today: date | None = None) -> dict:
-    """Make a schema-aware request, with JSON prompting only if no provider supports schema."""
+    """Request JSON text and enforce the complete extraction contract locally.
+
+    Hosted providers advertise JSON Schema support inconsistently. Asking for a
+    schema at the gateway can turn a valid extraction into a provider 400 before
+    our existing parser and bounded repair logic can run. Keep the contract here:
+    prompt for JSON, validate it, and allow one bounded repair.
+    """
     deadline = time.monotonic() + EXTRACTION_TIMEOUT_SECONDS
 
     def remaining_timeout() -> float:
@@ -323,17 +329,9 @@ def process_candidate_text(candidate_text: str, complete, source_urls: list[str]
 
     bounded_text = str(candidate_text)[:MAX_CANDIDATE_CHARS]
     messages = build_extraction_messages(bounded_text, source_urls)
-    schema_format = {
-        "type": "json_schema",
-        "json_schema": {"name": "opportunity_extraction_v1", "strict": True, "schema": OPPORTUNITY_EXTRACTION_SCHEMA},
-    }
-    payload = {"model": "quick", "max_tokens": MAX_OUTPUT_TOKENS, "temperature": 0, "messages": messages, "response_format": schema_format}
+    payload = {"model": "quick", "max_tokens": MAX_OUTPUT_TOKENS, "temperature": 0, "messages": messages}
     try:
-        try:
-            response = complete(payload, timeout=remaining_timeout(), task="opportunity_extraction")
-        except NoEligibleProviderError:
-            payload = {key: value for key, value in payload.items() if key != "response_format"}
-            response = complete(payload, timeout=remaining_timeout(), task="opportunity_extraction")
+        response = complete(payload, timeout=remaining_timeout(), task="opportunity_extraction")
         content, metadata = _completion_content(response)
         try:
             data = validate_extracted_opportunity(_parse_model_json(content), today=today)
