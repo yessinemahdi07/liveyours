@@ -359,12 +359,14 @@ export default function Opportunities() {
         setStatusMessage(`Generating opportunity summaries and details · ${index + 1} of ${queue.length}…`);
         const result = await api.processOpportunityItem(candidate.item.id);
         completed.set(candidate.item.id, result.item);
+        if (mountedRef.current) {
+          setBatches((current) => current.map((batch) => ({
+            ...batch,
+            items: batch.items.map((item) => completed.get(item.id) ?? item),
+          })));
+        }
       }
       if (mountedRef.current) {
-        setBatches((current) => current.map((batch) => ({
-          ...batch,
-          items: batch.items.map((item) => completed.get(item.id) ?? item),
-        })));
         setStatusMessage(completed.size
           ? `Automatic details completed for ${completed.size} listing${completed.size === 1 ? "" : "s"}. Check each card's source and confirm the facts before approval.`
           : "Opportunity details are up to date.");
