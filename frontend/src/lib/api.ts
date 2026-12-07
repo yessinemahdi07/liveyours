@@ -222,6 +222,7 @@ export const api = {
   ),
   processOpportunityBatch: (id: number) => postJson<{ results: Array<{ status: number; item?: OpportunityIngestionResponse["items"][number] }>; processed_count: number; has_more: boolean }>(`/api/ingestion-batches/${id}/process`, {}),
   processOpportunityItem: (id: number) => postJson<{ item: OpportunityIngestionResponse["items"][number] }>(`/api/ingestion-items/${id}/process`, {}),
+  classifyOpportunityItem: (id: number) => postJson<{ item: OpportunityIngestionResponse["items"][number] }>(`/api/ingestion-items/${id}/classify`, {}),
   updateOpportunityItem: (id: number, extracted_data: OpportunityExtractedData) => requestObject<{ item: OpportunityIngestionResponse["items"][number] }>(
     `/api/ingestion-items/${id}`,
     (value): value is { item: OpportunityIngestionResponse["items"][number] } => isRecord(value) && isOpportunityItem(value.item),

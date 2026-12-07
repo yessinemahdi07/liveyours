@@ -7,6 +7,7 @@ import {
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import PathwaysArtwork from "../components/PathwaysArtwork";
 import { api } from "../lib/api";
 import { monthKey } from "../lib/month";
 import { announceDeletedItem, REFRESH_EVENT } from "../lib/uiEvents";
@@ -261,10 +262,10 @@ export default function Dashboard() {
         </button>
       </header>
 
-      <section aria-label="Daily check-in" className="relative overflow-hidden rounded-[28px] bg-[#242132] p-5 text-white md:p-7">
-        <div className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full border border-white/10" />
-        <div className="pointer-events-none absolute -right-2 -top-8 h-40 w-40 rounded-full border border-white/10" />
-        <div className="relative max-w-3xl">
+      <section aria-label="Daily check-in" className="ly-welcome-panel relative overflow-hidden rounded-[28px] border border-white/70 p-5 text-white shadow-[0_16px_38px_rgba(50,43,104,0.12)] md:p-7">
+        <PathwaysArtwork className="ly-pathway-art pointer-events-none absolute -right-16 -top-8 hidden h-[calc(100%+4rem)] max-h-64 w-[48%] rounded-[28px] object-cover opacity-80 lg:block" />
+        <div className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full border border-white/10 lg:hidden" />
+        <div className="relative z-10 max-w-3xl lg:max-w-[62%]">
           <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-[#D7C7FF]"><Sparkles size={16} /> Your daily read</div>
           {loading ? (
             <div className="h-20 animate-pulse rounded-2xl bg-white/10" aria-label="Loading daily check-in" />

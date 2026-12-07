@@ -40,6 +40,7 @@ from liveyours.opportunity_processing import (
     OpportunityExtractionError,
     find_possible_duplicate,
     process_candidate_text,
+    classify_opportunity_type,
     validate_extracted_opportunity,
     city_is_explicit,
 )
@@ -1611,6 +1612,80 @@ def process_opportunity_ingestion_batch(batch_id):
 @app.route('/api/ingestion-items/<int:item_id>/process', methods=['POST'])
 def process_opportunity_ingestion_item(item_id):
     return _process_opportunity_item(item_id)
+
+
+@app.route('/api/ingestion-items/<int:item_id>/classify', methods=['POST'])
+def classify_saved_opportunity_item(item_id):
+    try:
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT id, candidate_title, candidate_description, original_excerpt,
+                              extracted_data, candidate_classification, processing_status
+                       FROM opportunity_ingestion_items WHERE id = %s""",
+                    (item_id,),
+                )
+                candidate = cur.fetchone()
+        if not candidate:
+            return jsonify({"error": "Opportunity candidate not found."}), 404
+        existing_data = candidate.get("extracted_data") or {}
+        if isinstance(existing_data, str):
+            existing_data = json.loads(existing_data)
+        existing_data = existing_data if isinstance(existing_data, dict) else {}
+        supported_categories = {category_id for category_id, _label in CATEGORY_SECTIONS}
+        if existing_data.get("category_id") in supported_categories:
+            with get_db() as conn:
+                with conn.cursor() as cur:
+                    return jsonify(_item_response(cur, item_id)), 200
+        if candidate.get("processing_status") in {"rejected", "duplicate", "promoted"}:
+            return jsonify({"error": "This listing can no longer be classified."}), 409
+
+        source_text = "\n\n".join(filter(None, [
+            str(candidate.get("candidate_description") or ""),
+            str(candidate.get("original_excerpt") or ""),
+        ]))
+        classified = classify_opportunity_type(
+            str(existing_data.get("title") or candidate.get("candidate_title") or ""),
+            source_text,
+            request_ai,
+        )
+
+        with get_db() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """SELECT extracted_data, processing_status FROM opportunity_ingestion_items
+                       WHERE id = %s FOR UPDATE""",
+                    (item_id,),
+                )
+                current = cur.fetchone()
+                if not current:
+                    return jsonify({"error": "Opportunity candidate not found."}), 404
+                if current.get("processing_status") in {"rejected", "duplicate", "promoted"}:
+                    return jsonify({"error": "This listing can no longer be classified."}), 409
+                data = current.get("extracted_data") or {}
+                if isinstance(data, str):
+                    data = json.loads(data)
+                data = data if isinstance(data, dict) else {}
+                if data.get("category_id") not in supported_categories:
+                    if classified.get("category_id"):
+                        data["category_id"] = classified["category_id"]
+                        data["opportunity_type"] = classified.get("opportunity_type") or data.get("opportunity_type")
+                        classification = classified["category_id"]
+                    else:
+                        classification = "unclassified"
+                    cur.execute(
+                        """UPDATE opportunity_ingestion_items
+                           SET extracted_data = %s::jsonb,
+                               candidate_classification = %s,
+                               provider_name = COALESCE(%s, provider_name),
+                               model_name = COALESCE(%s, model_name)
+                           WHERE id = %s""",
+                        (json.dumps(data, ensure_ascii=False), classification,
+                         classified.get("provider"), classified.get("model"), item_id),
+                    )
+                return jsonify(_item_response(cur, item_id)), 200
+    except Exception:
+        return jsonify({"error": "The opportunity type could not be classified. The listing is still saved."}), 503
 
 
 @app.route('/api/ingestion-items/<int:item_id>', methods=['PUT'])

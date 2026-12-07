@@ -10,11 +10,12 @@ import { buildCityClusters, buildCityPoints, fitMapToCityClusters } from "../lib
 
 interface Props {
   opportunities: CanonicalOpportunity[];
+  selectedKinds: ReadonlySet<OpportunityCategoryId>;
+  onSelectedKindsChange: (selected: Set<OpportunityCategoryId>) => void;
 }
 
-export default function GlobalOpportunityExplorer({ opportunities }: Props) {
+export default function GlobalOpportunityExplorer({ opportunities, selectedKinds, onSelectedKindsChange }: Props) {
   const [specialty, setSpecialty] = useState<CybersecuritySpecialtyId>("all");
-  const [selectedKinds, setSelectedKinds] = useState<Set<OpportunityCategoryId>>(() => new Set(OPPORTUNITY_CATEGORIES.map((category) => category.id)));
   const [selectedClusterKey, setSelectedClusterKey] = useState("");
   const [manualMapView, setManualMapView] = useState<{ center: [number, number]; zoom: number } | null>(null);
 
@@ -50,20 +51,19 @@ export default function GlobalOpportunityExplorer({ opportunities }: Props) {
 
       <fieldset className="rounded-2xl border border-[#EAE5F2] bg-[#FBFAFD] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)] sm:p-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <legend className="text-sm font-semibold text-[#342E40]">Choose opportunity types</legend>
+          <legend className="text-sm font-semibold text-[#342E40]">Choose opportunity types <span className="mt-0.5 block text-xs font-normal text-[#777181]">Filters update the map and the listings below.</span></legend>
           <div className="flex gap-2">
-            <button type="button" onClick={() => { resetFiltersView(); setSelectedKinds(new Set(OPPORTUNITY_CATEGORIES.map((category) => category.id))); }} className="min-h-9 rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 hover:bg-violet-50">Select all</button>
-            <button type="button" onClick={() => { resetFiltersView(); setSelectedKinds(new Set()); }} className="min-h-9 rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-[#514B5E] hover:bg-white">Clear</button>
+            <button type="button" onClick={() => { resetFiltersView(); onSelectedKindsChange(new Set(OPPORTUNITY_CATEGORIES.map((category) => category.id))); }} className="min-h-9 rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-100">Select all</button>
+            <button type="button" onClick={() => { resetFiltersView(); onSelectedKindsChange(new Set()); }} className="min-h-9 rounded-lg border border-[#DCD5E7] px-3 text-xs font-semibold text-[#514B5E] hover:bg-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-100">Clear</button>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {OPPORTUNITY_CATEGORIES.map((category) => (
-            <label key={category.id} className="flex min-h-10 items-center gap-2 rounded-xl border border-[#E5E9F4] bg-white px-2.5 text-sm text-[#393443] transition-colors hover:border-violet-200 hover:bg-violet-50/60 motion-reduce:transition-none">
-              <input type="checkbox" checked={selectedKinds.has(category.id)} onChange={(event) => { resetFiltersView(); setSelectedKinds((current) => {
-                const next = new Set(current);
+            <label key={category.id} className={`flex min-h-10 items-center gap-2 rounded-xl border px-2.5 text-sm transition-colors motion-reduce:transition-none ${selectedKinds.has(category.id) ? "border-violet-200 bg-violet-50/70 text-[#342E40]" : "border-[#E5E9F4] bg-white text-[#696276] hover:border-violet-200 hover:bg-violet-50/50"}`}>
+              <input type="checkbox" checked={selectedKinds.has(category.id)} onChange={(event) => { resetFiltersView(); const next = new Set(selectedKinds);
                 if (event.target.checked) next.add(category.id); else next.delete(category.id);
-                return next;
-              }); }} className="h-4 w-4 accent-violet-700" />
+                onSelectedKindsChange(next);
+              }} className="h-4 w-4 accent-violet-700" />
               {category.label}
             </label>
           ))}

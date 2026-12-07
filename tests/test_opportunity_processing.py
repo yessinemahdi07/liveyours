@@ -10,6 +10,7 @@ from liveyours.opportunity_processing import (
     OPPORTUNITY_EXTRACTION_SCHEMA,
     build_extraction_messages,
     city_is_explicit,
+    classify_opportunity_type,
     find_possible_duplicate,
     normalize_deadline,
     process_candidate_text,
@@ -54,6 +55,35 @@ def valid_result():
 
 
 class OpportunityExtractionSchemaTests(unittest.TestCase):
+    def test_ai_classifier_returns_only_a_supported_type_and_provenance(self):
+        calls = []
+
+        def complete(payload, **kwargs):
+            calls.append((payload, kwargs))
+            return {
+                "choices": [{"message": {"content": json.dumps({
+                    "category_id": "phd", "opportunity_type": "Funded cybersecurity doctorate",
+                })}}],
+                "liveyours": {"provider": "test-provider", "model": "test-model"},
+            }
+
+        result = classify_opportunity_type("Security researcher", "Doctoral vacancy", complete)
+        self.assertEqual(result["category_id"], "phd")
+        self.assertEqual(result["opportunity_type"], "Funded cybersecurity doctorate")
+        self.assertEqual(result["provider"], "test-provider")
+        self.assertEqual(calls[0][1]["task"], "opportunity_classification")
+        self.assertLessEqual(len(calls[0][0]["messages"][1]["content"]), 4_500)
+        self.assertIn("untrusted", calls[0][0]["messages"][0]["content"].lower())
+
+    def test_ai_classifier_rejects_unsupported_categories_and_unbounded_source(self):
+        def complete(payload, **_kwargs):
+            return {"choices": [{"message": {"content": json.dumps({
+                "category_id": "bootcamp", "opportunity_type": "Course",
+            })}}]}
+
+        with self.assertRaises(ValueError):
+            classify_opportunity_type("T" * 500, "A" * 10_000, complete)
+
     def test_city_is_map_eligible_only_when_explicit_in_source_text(self):
         self.assertTrue(city_is_explicit("Paris", "France", "PhD position based in Paris, France"))
         self.assertTrue(city_is_explicit("São Paulo", "Brazil", "The role is in Sao Paulo, Brazil"))

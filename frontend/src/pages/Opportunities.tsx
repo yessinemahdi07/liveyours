@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { ArrowUpRight, BookOpen, BriefcaseBusiness, Building2, CalendarDays, GraduationCap, Landmark, MapPin, Sparkles, type LucideIcon } from "lucide-react";
 import { api } from "../lib/api";
 import GlobalOpportunityExplorer from "../components/GlobalOpportunityExplorer";
+import PathwaysArtwork from "../components/PathwaysArtwork";
 import type {
   CanonicalOpportunity,
   OpportunityCategory,
@@ -17,8 +19,41 @@ import {
   candidateProviderForReview,
   normalizeOpportunityExtractedData,
   OPPORTUNITY_CATEGORIES,
+  type OpportunityCategoryId,
   safeExternalOpportunityUrl,
 } from "../lib/opportunities";
+
+const categoryTones: Record<OpportunityCategoryId, string> = {
+  internships: "bg-sky-50 text-sky-800 ring-sky-200",
+  fellowships: "bg-violet-50 text-violet-800 ring-violet-200",
+  phd: "bg-indigo-50 text-indigo-800 ring-indigo-200",
+  masters: "bg-purple-50 text-purple-800 ring-purple-200",
+  work: "bg-blue-50 text-blue-800 ring-blue-200",
+  cdi: "bg-slate-100 text-slate-700 ring-slate-200",
+  free_online_courses: "bg-cyan-50 text-cyan-800 ring-cyan-200",
+  scholarships: "bg-amber-50 text-amber-900 ring-amber-200",
+};
+
+const categoryIcons: Record<OpportunityCategoryId, LucideIcon> = {
+  internships: Building2,
+  fellowships: GraduationCap,
+  phd: GraduationCap,
+  masters: GraduationCap,
+  work: BriefcaseBusiness,
+  cdi: Landmark,
+  free_online_courses: BookOpen,
+  scholarships: GraduationCap,
+};
+
+function providerInitials(provider: string | null): string {
+  const words = (provider || "LiveYours").trim().split(/\s+/).filter(Boolean);
+  return (words.length > 1 ? `${words[0][0]}${words[1][0]}` : words[0]?.slice(0, 2) || "LY").toUpperCase();
+}
+
+function categoryIdForItem(item: OpportunityIngestionItem): OpportunityCategoryId | null {
+  const value = item.extracted_data.category_id;
+  return OPPORTUNITY_CATEGORIES.find((entry) => entry.id === value)?.id ?? null;
+}
 
 function newIdempotencyKey(): string {
   return window.crypto.randomUUID();
@@ -120,12 +155,14 @@ function CandidateCard({
   const canReview = ["processed", "needs_correction", "pending_review"].includes(item.processing_status);
   const canApprove = ["processed", "needs_correction"].includes(item.processing_status);
   const canReject = !["processing", "promoted", "duplicate", "rejected"].includes(item.processing_status);
-  const category = OPPORTUNITY_CATEGORIES.find((entry) => entry.id === data.category_id)
-    ?? OPPORTUNITY_CATEGORIES.find((entry) => entry.id === item.candidate_classification);
+  const category = OPPORTUNITY_CATEGORIES.find((entry) => entry.id === data.category_id) ?? null;
+  const Icon = category ? categoryIcons[category.id] : BriefcaseBusiness;
   const sourceText = `${item.candidate_description}\n${item.original_excerpt}`;
   const location = candidateLocationForReview(data.city, data.country, sourceText);
   const provider = candidateProviderForReview(data.host_institution, data.title ?? item.candidate_title, sourceText);
-  const opportunityType = [data.opportunity_type, data.level].filter(Boolean).join(" · ") || category?.label || "Type not classified";
+  const opportunityType = category
+    ? [category.label, data.opportunity_type].filter(Boolean).join(" · ")
+    : data.opportunity_type || (item.candidate_classification === "unclassified" ? "Type not determined" : "Type is being classified");
   const deadline = data.deadlines.find((entry) => entry.deadline_type === "application")
     ?? data.deadlines[0];
   const deadlineText = deadline?.normalized_date
@@ -137,84 +174,77 @@ function CandidateCard({
   const description = data.description || item.candidate_description || item.original_excerpt;
   const descriptionPreview = candidateDescriptionPreview(description);
   const fullSourceText = item.original_excerpt || description;
-  const websiteUrl = safeExternalOpportunityUrl(data.application_url)
+  const applicationUrl = safeExternalOpportunityUrl(data.application_url);
+  const websiteUrl = applicationUrl
     ?? safeExternalOpportunityUrl(data.source_post_url)
     ?? safeExternalOpportunityUrl(sourceUrl)
     ?? item.associated_urls.map(safeExternalOpportunityUrl).find(Boolean)
     ?? null;
 
   return (
-    <li className="ly-listing-card flex min-w-0 flex-col rounded-[22px] border p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <li className="ly-listing-card min-w-0 rounded-[20px] border">
+      <article className="grid min-w-0 gap-4 p-4 sm:gap-5 sm:p-5 md:grid-cols-[minmax(0,1fr)_13rem]">
         <div className="min-w-0">
-          <h3 className="mt-1 font-semibold text-[#211D2B]">{candidateTitleForReview(data.title ?? item.candidate_title)}</h3>
-        </div>
-        <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
-          {deadlineText && (
-            <span
-              className="max-w-full truncate rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 sm:max-w-56"
-              title={`Deadline: ${deadlineText}`}
-              aria-label={`Deadline: ${deadlineText}`}
-            >
-              Deadline · {deadlineText}
-            </span>
-          )}
-          <span className="rounded-full bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-800">
-            {candidateStatusLabel(item.processing_status)}
-          </span>
-        </div>
-      </div>
-
-      {!editing && (
-        <div className="mt-4 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-          <Detail label="Location" value={location} />
-          <Detail label="Type" value={opportunityType} />
-          <Detail label="Field" value={data.field ?? "Not stated"} />
-          <Detail label="Level" value={data.level ?? "Not stated"} />
-          {category && <Detail label="Category" value={category.label} />}
-          <Detail label="Provider" value={provider || "Not stated in source"} />
-          <div className="sm:col-span-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#777181]">Description{item.provider_name ? " · AI summary" : ""}</p>
-            <p className="mt-1 text-sm leading-6 text-[#514B5E]">{descriptionPreview || "Description not available yet."}</p>
-            {fullSourceText.length > descriptionPreview.length && (
-              <details className="mt-1 text-sm text-violet-800">
-                <summary className="min-h-8 w-fit cursor-pointer py-1 font-medium">Voir plus</summary>
-                <p className="whitespace-pre-wrap text-sm leading-6 text-[#514B5E]">{fullSourceText}</p>
-              </details>
-            )}
-          </div>
-          <div className="sm:col-span-2"><Detail label="Eligibility" value={data.eligibility ?? "Not stated"} /></div>
-          <Detail label="Funding" value={[data.funding, data.stipend, data.funding_coverage].filter(Boolean).join(" · ") || "Not stated"} />
-          <div className="sm:col-span-2"><Detail label="Requirements" value={data.requirements.join(" · ") || "Not stated"} /></div>
-          <div className="sm:col-span-2"><Detail label="Language requirements" value={data.language_requirements.join(" · ") || "Not stated"} /></div>
-          {(data.deadlines.length > 0 || data.application_deadline || data.admission_deadline || data.funding_deadline || data.registration_deadline) && (
-            <div className="sm:col-span-2">
-              <p className="text-xs font-semibold uppercase tracking-wide text-[#777181]">Deadlines</p>
-              <ul className="mt-1 space-y-1 text-sm text-[#514B5E]">
-                {(data.deadlines.length ? data.deadlines : [
-                  ...(data.application_deadline ? [{ deadline_type: "application", original_text: data.application_deadline, normalized_date: null, state: "unknown", verification_status: "unverified" }] : []),
-                  ...(data.admission_deadline ? [{ deadline_type: "admission", original_text: data.admission_deadline, normalized_date: null, state: "unknown", verification_status: "unverified" }] : []),
-                  ...(data.funding_deadline ? [{ deadline_type: "funding", original_text: data.funding_deadline, normalized_date: null, state: "unknown", verification_status: "unverified" }] : []),
-                  ...(data.registration_deadline ? [{ deadline_type: "registration", original_text: data.registration_deadline, normalized_date: null, state: "unknown", verification_status: "unverified" }] : []),
-                ]).map((deadline, index) => (
-                  <li key={`${deadline.deadline_type}-${index}`}>
-                    <span className="font-medium capitalize">{deadline.deadline_type}:</span> {deadline.original_text}
-                    {deadline.normalized_date && ` · ${deadline.normalized_date}`}
-                    {` · ${deadline.state} · ${deadline.verification_status}`}
-                  </li>
-                ))}
-              </ul>
+          <div className="flex min-w-0 items-start gap-3">
+            <div aria-hidden="true" className={`relative grid h-12 w-12 shrink-0 place-items-center rounded-[15px] ring-1 ${category ? categoryTones[category.id] : "bg-[#F1EEFA] text-[#6741C8] ring-[#DED5F0]"}`}>
+              <span className="text-sm font-bold tracking-tight">{providerInitials(provider)}</span>
+              <span className="absolute -bottom-1 -right-1 grid h-5 w-5 place-items-center rounded-full bg-white text-[#6542C6] shadow-sm ring-1 ring-[#E8E2F1]"><Icon size={12} strokeWidth={2.2} /></span>
             </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h3 className="max-w-3xl text-base font-semibold leading-6 text-[#211D2B] sm:text-[17px]">{candidateTitleForReview(data.title ?? item.candidate_title)}</h3>
+                <span className="shrink-0 rounded-full bg-violet-50 px-2.5 py-1 text-[11px] font-semibold text-violet-800">{candidateStatusLabel(item.processing_status)}</span>
+              </div>
+              <p className="mt-0.5 truncate text-sm text-[#696276]">{provider || "Provider not stated"}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className={`inline-flex min-h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold ring-1 ${category ? categoryTones[category.id] : "bg-[#F6F4FA] text-[#696276] ring-[#E8E4EF]"}`}>
+                  <Sparkles size={12} aria-hidden="true" />
+                  <span>AI type</span><span aria-hidden="true">·</span><span>{opportunityType}</span>
+                </span>
+                {deadlineText && <span className="inline-flex max-w-full items-center gap-1.5 truncate rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 ring-1 ring-amber-200" title={`Deadline: ${deadlineText}`}>
+                  <CalendarDays size={13} aria-hidden="true" />Deadline {deadlineText}
+                </span>}
+              </div>
+            </div>
+          </div>
+
+          {!editing && (
+            <>
+              <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-y border-[#EFECF4] py-3 text-sm sm:grid-cols-4">
+                <div className="min-w-0"><p className="text-[11px] font-semibold text-[#777181]">Location</p><p className="mt-0.5 truncate text-[#403A4D]" title={location}><MapPin size={13} className="mr-1 inline text-[#6E52C4]" aria-hidden="true" />{location}</p></div>
+                <Detail label="Field" value={data.field ?? "Not stated"} />
+                <Detail label="Level" value={data.level ?? "Not stated"} />
+                <Detail label="Funding" value={[data.funding, data.stipend, data.funding_coverage].filter(Boolean).join(" · ") || "Not stated"} compact />
+              </div>
+              <div className="mt-3">
+                <p className="text-[11px] font-semibold text-[#777181]">Role summary{item.provider_name ? " · AI" : ""}</p>
+                <p className="mt-1 line-clamp-3 text-sm leading-6 text-[#514B5E]">{descriptionPreview || "Description not available yet."}</p>
+              </div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <div className="min-w-0 rounded-xl bg-[#F8F7FB] px-3 py-2.5">
+                  <p className="text-[11px] font-semibold text-[#777181]">Eligibility</p>
+                  <p className="mt-0.5 line-clamp-2 text-xs leading-5 text-[#514B5E]">{data.eligibility || "Not stated in source"}</p>
+                </div>
+                <div className="min-w-0 rounded-xl bg-[#F8F7FB] px-3 py-2.5">
+                  <p className="text-[11px] font-semibold text-[#777181]">Key requirements</p>
+                  <p className="mt-0.5 line-clamp-2 text-xs leading-5 text-[#514B5E]">{data.requirements.join(" · ") || "Not stated in source"}</p>
+                </div>
+              </div>
+              <details className="group mt-3 rounded-xl border border-[#ECE8F2] bg-white">
+                <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 px-3 text-sm font-semibold text-violet-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-100">
+                  <span>Voir plus · full details and source</span><span className="text-base transition-transform group-open:rotate-180" aria-hidden="true">⌄</span>
+                </summary>
+                <div className="space-y-3 border-t border-[#F0EDF4] px-3 py-3">
+                  <Detail label="Opportunity type" value={opportunityType} />
+                  <Detail label="Language requirements" value={data.language_requirements.join(" · ") || "Not stated in source"} />
+                  {data.deadlines.length > 0 && <div><p className="text-[11px] font-semibold text-[#777181]">Deadline details</p><ul className="mt-1 space-y-1 text-xs leading-5 text-[#514B5E]">{data.deadlines.map((entry, index) => <li key={`${entry.deadline_type}-${index}`}><span className="font-semibold capitalize">{entry.deadline_type}:</span> {entry.original_text}{entry.normalized_date ? ` · ${entry.normalized_date}` : ""}</li>)}</ul></div>}
+                  {fullSourceText && <div><p className="text-[11px] font-semibold text-[#777181]">Original announcement</p><p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-[#514B5E]">{fullSourceText}</p></div>}
+                  {item.associated_urls.length > 0 && <div><p className="text-[11px] font-semibold text-[#777181]">Source links</p><ul className="mt-1 space-y-1">{item.associated_urls.map((url) => <li key={url}><a href={safeExternalOpportunityUrl(url) ?? undefined} target="_blank" rel="noopener noreferrer" className="break-all text-xs text-violet-800 underline decoration-violet-200 underline-offset-2 hover:text-violet-950">{url}</a></li>)}</ul></div>}
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#777181]"><span>Availability · {data.status}</span><span>Extraction confidence · {data.confidence === null ? "Unknown" : `${Math.round(data.confidence * 100)}%`}</span>{item.provider_name && <span>AI · {item.provider_name} / {item.model_name ?? "model unknown"}</span>}</div>
+                </div>
+              </details>
+            </>
           )}
-          <Detail label="Availability" value={data.status} />
-          <Detail label="Confidence" value={data.confidence === null ? "Unknown" : `${Math.round(data.confidence * 100)}%`} />
-          {data.missing_fields.length > 0 && (
-            <p className="sm:col-span-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              Needs review: {data.missing_fields.join(", ")}
-            </p>
-          )}
-        </div>
-      )}
 
       {editing && (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -256,43 +286,31 @@ function CandidateCard({
         </div>
       )}
 
-      <div className="mt-4 space-y-2">
-        {item.last_processing_error && <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{item.last_processing_error.replace(/_/g, " ")}</p>}
-        {duplicate && item.possible_duplicate_opportunity_id && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-            <p>Possible duplicate: <span className="font-semibold">{duplicate.title}</span> · {duplicate.organization ?? "Institution not listed"}</p>
-            <button type="button" disabled={actionsLocked} onClick={onMerge} className="mt-2 min-h-9 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold disabled:opacity-50">Merge this source into that opportunity</button>
-          </div>
-        )}
-        {item.provider_name && <p className="text-xs text-[#777181]">Processed by {item.provider_name} · {item.model_name ?? "model unknown"} · {item.processing_attempts} attempt{item.processing_attempts === 1 ? "" : "s"}</p>}
+      {item.last_processing_error && <p role="status" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{item.last_processing_error.replace(/_/g, " ")}</p>}
       </div>
 
-      {websiteUrl && (
-        <div className="mt-4">
-          <a href={websiteUrl} target="_blank" rel="noopener noreferrer" className="ly-listing-link inline-flex min-h-10 items-center rounded-lg px-4 text-sm font-semibold text-white transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200">
-            Open opportunity website <span className="ml-2" aria-hidden="true">↗</span>
-          </a>
-        </div>
-      )}
-
-      {item.associated_urls.length > 0 && (
-        <div className="mt-3">
-          <p className="text-xs font-semibold text-[#777181]">Source references</p>
-          <ul className="mt-1 space-y-1">{item.associated_urls.map((url) => <li key={url} className="break-all text-xs text-violet-800">{url}</li>)}</ul>
-        </div>
-      )}
-      {!editing && <div className="mt-4 flex flex-wrap gap-2">
-        {canReview && <ActionButton disabled={actionsLocked} onClick={() => setEditing(true)}>Edit details</ActionButton>}
-        {canApprove && <ActionButton disabled={actionsLocked} onClick={onApprove}>Approve</ActionButton>}
-        {item.processing_status === "approved" && <ActionButton disabled={actionsLocked} onClick={onPromote}>Add to opportunities</ActionButton>}
-        {canReject && <ActionButton danger disabled={actionsLocked} onClick={onReject}>Reject</ActionButton>}
-      </div>}
+      <aside className="flex min-w-0 flex-col items-stretch gap-2 md:border-l md:border-[#EFECF4] md:pl-4">
+          {websiteUrl && <a href={websiteUrl} target="_blank" rel="noopener noreferrer" className="ly-listing-link inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 text-center text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200">
+            {applicationUrl ? "Open opportunity" : "Open source listing"}<ArrowUpRight size={16} aria-hidden="true" />
+          </a>}
+          {!editing && <div className="mt-1 flex flex-col gap-2">
+            {canReview && <ActionButton disabled={actionsLocked} onClick={() => setEditing(true)}>Edit details</ActionButton>}
+            {canApprove && <ActionButton disabled={actionsLocked} onClick={onApprove}>Approve listing</ActionButton>}
+            {item.processing_status === "approved" && <ActionButton disabled={actionsLocked} onClick={onPromote}>Add to tracker</ActionButton>}
+            {canReject && <ActionButton danger disabled={actionsLocked} onClick={onReject}>Reject</ActionButton>}
+          </div>}
+          {duplicate && item.possible_duplicate_opportunity_id && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+            <p>Possible duplicate of <span className="font-semibold">{duplicate.title}</span>.</p>
+            <button type="button" disabled={actionsLocked} onClick={onMerge} className="mt-2 min-h-9 rounded-lg border border-amber-300 bg-white px-3 font-semibold disabled:opacity-50">Link to existing listing</button>
+          </div>}
+      </aside>
+      </article>
     </li>
   );
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
-  return <div><p className="text-xs font-semibold uppercase tracking-wide text-[#777181]">{label}</p><p className="mt-1 whitespace-pre-wrap text-sm text-[#514B5E]">{value}</p></div>;
+function Detail({ label, value, compact = false }: { label: string; value: string; compact?: boolean }) {
+  return <div className="min-w-0"><p className="text-[11px] font-semibold text-[#777181]">{label}</p><p className={`mt-0.5 whitespace-pre-wrap text-[#514B5E] ${compact ? "line-clamp-2 text-xs leading-5" : "text-sm leading-5"}`}>{value}</p></div>;
 }
 
 function TextField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
@@ -311,6 +329,7 @@ export default function Opportunities() {
   const [categories, setCategories] = useState<OpportunityCategory[]>([]);
   const [opportunities, setOpportunities] = useState<CanonicalOpportunity[]>([]);
   const [batches, setBatches] = useState<OpportunityIngestionResponse[]>([]);
+  const [selectedKinds, setSelectedKinds] = useState<Set<OpportunityCategoryId>>(() => new Set(OPPORTUNITY_CATEGORIES.map((category) => category.id)));
   const [isLoading, setIsLoading] = useState(true);
   const [text, setText] = useState("");
   const [sourceUrl, setSourceUrl] = useState(() => new URLSearchParams(window.location.search).get("source_url") ?? "");
@@ -322,7 +341,9 @@ export default function Opportunities() {
   const [errorMessage, setErrorMessage] = useState("");
   const pendingRequest = useRef<{ fingerprint: string; key: string } | null>(null);
   const autoProcessingRef = useRef(false);
+  const autoClassifyingRef = useRef(false);
   const autoProcessedIdsRef = useRef(new Set<number>());
+  const autoClassifiedIdsRef = useRef(new Set<number>());
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -404,6 +425,52 @@ export default function Opportunities() {
   useEffect(() => {
     if (!isLoading && savedCandidates.length) void autoProcessCandidates(savedCandidates);
   }, [autoProcessCandidates, isLoading, savedCandidates]);
+
+  const autoClassifyOpportunityTypes = useCallback(async (items: typeof savedCandidates) => {
+    const queue = items.filter(({ item }) =>
+      ["processed", "needs_correction", "approved"].includes(item.processing_status)
+      && !(item.processing_status === "needs_correction" && item.error_code === "invalid_extraction")
+      && !categoryIdForItem(item)
+      && item.candidate_classification !== "unclassified"
+      && !autoClassifiedIdsRef.current.has(item.id),
+    );
+    if (!queue.length || autoClassifyingRef.current) return;
+    autoClassifyingRef.current = true;
+    let completed = 0;
+    try {
+      for (const candidate of queue) {
+        if (!mountedRef.current) break;
+        autoClassifiedIdsRef.current.add(candidate.item.id);
+        setStatusMessage(`AI is assigning opportunity types · ${completed + 1} of ${queue.length}…`);
+        const result = await api.classifyOpportunityItem(candidate.item.id);
+        completed += 1;
+        if (mountedRef.current) {
+          setBatches((current) => current.map((batch) => ({
+            ...batch,
+            items: batch.items.map((item) => item.id === result.item.id ? result.item : item),
+          })));
+        }
+      }
+      if (mountedRef.current) setStatusMessage(completed ? `AI classified ${completed} opportunity type${completed === 1 ? "" : "s"}.` : "Opportunity types are up to date.");
+    } catch (error) {
+      if (mountedRef.current) {
+        setErrorMessage(error instanceof Error ? error.message : "AI could not classify the remaining opportunity types.");
+        setStatusMessage(completed ? `AI classified ${completed} listings. The rest remain saved; refresh the page to retry classification.` : "Listings remain saved; refresh the page to retry type classification.");
+      }
+    } finally {
+      autoClassifyingRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isLoading && savedCandidates.length) void autoClassifyOpportunityTypes(savedCandidates);
+  }, [autoClassifyOpportunityTypes, isLoading, savedCandidates]);
+
+  const filteredCandidates = useMemo(() => {
+    const allKindsSelected = selectedKinds.size === OPPORTUNITY_CATEGORIES.length;
+    return savedCandidates.filter(({ item }) => allKindsSelected || (categoryIdForItem(item) !== null && selectedKinds.has(categoryIdForItem(item)!)));
+  }, [savedCandidates, selectedKinds]);
+  const unclassifiedCandidateCount = savedCandidates.filter(({ item }) => !categoryIdForItem(item)).length;
   const updateBatch = async (batchId: number) => {
     const result = await api.getOpportunityIngestionBatch(batchId);
     setBatches((current) => [result, ...current.filter((candidate) => candidate.batch.id !== batchId)]);
@@ -451,16 +518,24 @@ export default function Opportunities() {
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-7 px-4 py-6 sm:px-6 md:px-8 md:py-9">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-2">
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Opportunity tracker</p>
-          <h1 className="text-3xl font-bold tracking-tight text-[#211D2B]">Opportunities</h1>
-          <p className="max-w-2xl text-sm leading-6 text-[#777181]">Paste announcements, review extracted facts, then approve and add them to your tracker.</p>
+      <header className="ly-page-intro relative isolate overflow-hidden rounded-[28px] border border-[#E1E6F4] px-5 py-5 shadow-[0_12px_34px_rgba(60,68,122,0.06)] sm:px-7 sm:py-6">
+        <PathwaysArtwork className="ly-pathway-art pointer-events-none absolute -right-10 -top-5 hidden h-[calc(100%+2.5rem)] max-h-60 w-[44%] rounded-[24px] object-cover opacity-95 sm:block" />
+        <div className="absolute inset-y-0 right-0 hidden w-[50%] bg-gradient-to-l from-transparent via-[#EDF1FB]/25 to-transparent sm:block" />
+        <div className="relative z-10 flex flex-wrap items-end justify-between gap-4 sm:pr-[35%]">
+          <div className="space-y-2">
+            <p className="inline-flex items-center gap-2 rounded-full border border-white/90 bg-white/70 px-3 py-1 text-xs font-semibold text-[#6445BC] shadow-sm"><Sparkles size={13} aria-hidden="true" /> A wider world of options</p>
+            <h1 className="text-3xl font-bold tracking-tight text-[#211D2B] sm:text-[2.1rem]">Find your next move.</h1>
+            <p className="max-w-2xl text-sm leading-6 text-[#5F5B70]">Explore cybersecurity roles, funded study and early-career paths. Choose a type to filter the map and listings together.</p>
+          </div>
+          <Link to="/sources" className="inline-flex min-h-11 items-center rounded-xl bg-violet-700 px-4 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(109,40,217,0.18)] transition hover:-translate-y-0.5 hover:bg-violet-800 hover:shadow-[0_10px_24px_rgba(109,40,217,0.22)] active:translate-y-0 active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none">Manage sources</Link>
         </div>
-        <Link to="/sources" className="inline-flex min-h-11 items-center rounded-xl bg-violet-700 px-4 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(109,40,217,0.18)] transition hover:-translate-y-0.5 hover:bg-violet-800 hover:shadow-[0_10px_24px_rgba(109,40,217,0.22)] active:translate-y-0 active:scale-[0.98] motion-reduce:transform-none motion-reduce:transition-none">Manage sources</Link>
       </header>
 
-      <GlobalOpportunityExplorer opportunities={opportunities} />
+      <GlobalOpportunityExplorer
+        opportunities={opportunities}
+        selectedKinds={selectedKinds}
+        onSelectedKindsChange={setSelectedKinds}
+      />
 
       <section aria-labelledby="listings-heading" className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#E9E5EF] pb-3">
@@ -468,13 +543,19 @@ export default function Opportunities() {
             <h2 id="listings-heading" className="text-xl font-semibold text-[#211D2B]">Opportunity listings</h2>
             <p className="mt-1 text-sm text-[#777181]">Saved listings are summarized and organized automatically. Check the source and opportunity details, then approve a listing to add it to your tracker and map.</p>
           </div>
-          <span className="rounded-full border border-[#E8E2F1] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#655C75] shadow-[0_1px_2px_rgba(33,24,54,0.035)]">{savedCandidates.length} listings</span>
+          <span aria-live="polite" className="rounded-full border border-[#E8E2F1] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#655C75] shadow-[0_1px_2px_rgba(33,24,54,0.035)]">Showing {filteredCandidates.length} of {savedCandidates.length} listings</span>
         </div>
+        {selectedKinds.size < OPPORTUNITY_CATEGORIES.length && unclassifiedCandidateCount > 0 && <p className="text-xs text-[#777181]">{unclassifiedCandidateCount} listing{unclassifiedCandidateCount === 1 ? " has" : "s have"} no confirmed type yet, so it is hidden by the selected-type filter.</p>}
         {isLoading ? <p role="status" className="text-sm text-[#777181]">Loading opportunity listings…</p> : savedCandidates.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-[#DCD5E7] bg-white p-5 text-sm text-[#777181]">No saved listings are waiting for review.</p>
+        ) : filteredCandidates.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[#DCD5E7] bg-white p-5 text-sm text-[#777181]">
+            <p className="font-semibold text-[#342E40]">No listings match the selected types.</p>
+            <p className="mt-1">Choose another type or use “Select all” above. {unclassifiedCandidateCount > 0 ? `${unclassifiedCandidateCount} listing${unclassifiedCandidateCount === 1 ? " is" : "s are"} still being classified by AI and will appear when the type is known.` : ""}</p>
+          </div>
         ) : (
-          <ol className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-            {savedCandidates.map(({ batchId, sourceUrl, item }) => (
+          <ol className="mx-auto flex max-w-5xl flex-col gap-3">
+            {filteredCandidates.map(({ batchId, sourceUrl, item }) => (
               <CandidateCard
                 key={item.id} item={item} sourceUrl={sourceUrl} busy={busyId === item.id || autoProcessingItemId === item.id}
                 duplicate={opportunities.find((opportunity) => opportunity.id === item.possible_duplicate_opportunity_id)}
@@ -518,7 +599,7 @@ export default function Opportunities() {
           <p className="mt-1 text-sm text-[#777181]">Only approved candidates that you add to the tracker appear here.</p>
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {OPPORTUNITY_CATEGORIES.map((category) => {
+          {OPPORTUNITY_CATEGORIES.filter((category) => selectedKinds.has(category.id)).map((category) => {
             const count = categoryCounts.get(category.id) ?? 0;
             const entries = opportunities.filter((opportunity) => opportunity.category_id === category.id);
             return (
@@ -556,6 +637,7 @@ export default function Opportunities() {
             );
           })}
         </div>
+        {selectedKinds.size === 0 && <p className="rounded-2xl border border-dashed border-[#DCD5E7] bg-white p-4 text-sm text-[#777181]">Select one or more opportunity types above to see approved listings in those categories.</p>}
       </section>
     </div>
   );

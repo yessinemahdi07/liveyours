@@ -9,7 +9,7 @@
   --ly-violet: #7040d8;
   --ly-blue: #5874e8;
   --ly-line: #e8e4ef;
-  --ly-canvas: #f7f8fc;
+  --ly-canvas: #f4f6fb;
   --ly-surface: #fdfcff;
   --ly-brand-gradient: linear-gradient(118deg, #7040d8 0%, #5d62df 56%, #527be8 100%);
 }
@@ -63,7 +63,21 @@ html, body, #root {
   background: var(--ly-canvas);
 }
 
+.ly-main::before {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  content: "";
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 82% 5%, rgba(120, 157, 238, 0.12), transparent 32rem),
+    radial-gradient(ellipse at 5% 42%, rgba(172, 142, 235, 0.1), transparent 28rem),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34), transparent 24rem);
+}
+
 .ly-page-scroll {
+  position: relative;
+  z-index: 1;
   scrollbar-color: #d4cce2 transparent;
   scrollbar-width: thin;
 }
@@ -156,6 +170,22 @@ a[class~="bg-[#7C3AED]"]:hover {
 
 .ly-listing-link:hover {
   box-shadow: 0 7px 16px rgba(94, 79, 199, 0.22);
+}
+
+.ly-welcome-panel {
+  background:
+    radial-gradient(ellipse at 80% 15%, rgba(126, 136, 244, 0.42), transparent 27rem),
+    linear-gradient(112deg, #282046 0%, #382c69 57%, #405f9b 100%);
+}
+
+.ly-page-intro {
+  background:
+    radial-gradient(ellipse at 88% 10%, rgba(151, 185, 255, 0.36), transparent 20rem),
+    linear-gradient(108deg, #f0eafe 0%, #eff2ff 54%, #e7f8f7 100%);
+}
+
+.ly-pathway-art {
+  filter: drop-shadow(0 16px 32px rgba(45, 37, 95, 0.17));
 }
 
 @media (prefers-reduced-motion: reduce) {

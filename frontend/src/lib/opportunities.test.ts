@@ -90,7 +90,7 @@ test("opportunities page and API keep paste intake accessible and non-fetching",
   assert.match(api, /processOpportunityItem/);
   assert.doesNotMatch(page, /Show original pasted excerpt/);
   assert.match(page, /Edit details/);
-  assert.match(page, /Add to opportunities/);
+  assert.match(page, /Add to tracker/);
   assert.match(page, /Open opportunity website/);
   assert.match(api, /merge-duplicate/);
   assert.match(api, /promoteOpportunityItem/);
@@ -114,7 +114,7 @@ test("saved intake candidates appear as listings with details, source links, and
   assert.match(page, /label="Level"/);
   assert.match(page, /label="Language requirements"/);
   assert.match(page, /label="Funding"/);
-  assert.match(page, /Deadlines<\/p>/);
+  assert.match(page, /Deadline details<\/p>/);
   assert.match(page, /label="Eligibility"/);
   assert.match(page, /Open opportunity website/);
   assert.match(page, /safeExternalOpportunityUrl/);
@@ -183,7 +183,7 @@ test("curated worldwide sources sync idempotently when the Sources page is opene
 test("worldwide explorer stays on Opportunities while source management is separate", async () => {
   const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
   const explorer = await readFile(new URL("src/components/GlobalOpportunityExplorer.tsx", frontendRoot), "utf8");
-  assert.match(page, /<GlobalOpportunityExplorer opportunities=\{opportunities\}/);
+  assert.match(page, /<GlobalOpportunityExplorer[\s\S]*selectedKinds=\{selectedKinds\}[\s\S]*onSelectedKindsChange=\{setSelectedKinds\}/);
   assert.doesNotMatch(page, /toRegistryPayload|createOpportunitySource/);
   assert.doesNotMatch(explorer, /GLOBAL_OPPORTUNITY_SOURCES|Curated source directory/);
   assert.match(explorer, /world-atlas\/countries-110m\.json/);
@@ -204,16 +204,20 @@ test("worldwide explorer stays on Opportunities while source management is separ
 
 test("world map exposes opportunity-kind checkboxes and filters pins by selected kinds", async () => {
   const explorer = await readFile(new URL("src/components/GlobalOpportunityExplorer.tsx", frontendRoot), "utf8");
+  const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
   assert.match(explorer, /Choose opportunity types/);
   assert.match(explorer, /type="checkbox"/);
   assert.match(explorer, /selectedKinds/);
   assert.match(explorer, /buildCityPoints\(kindFilteredOpportunities\)/);
+  assert.match(page, /onSelectedKindsChange=\{setSelectedKinds\}/);
+  assert.match(page, /filteredCandidates\.map/);
+  assert.match(page, /OPPORTUNITY_CATEGORIES\.filter\(\(category\) => selectedKinds\.has\(category\.id\)\)/);
+  assert.match(page, /Showing \{filteredCandidates\.length\} of \{savedCandidates\.length\} listings/);
 });
 
 test("every opportunity card labels its provider and city-level location explicitly", async () => {
   const page = await readFile(new URL("src/pages/Opportunities.tsx", frontendRoot), "utf8");
   const explorer = await readFile(new URL("src/components/GlobalOpportunityExplorer.tsx", frontendRoot), "utf8");
-  assert.match(page, /Detail label="Provider"/);
   assert.match(page, /<span className="font-semibold text-\[#777181\]">Provider<\/span>/);
   assert.match(page, /<span className="font-semibold text-\[#777181\]">Location<\/span>/);
   assert.match(explorer, /Provider ·/);
