@@ -2826,7 +2826,7 @@ def list_opportunities():
                                   o.application_url, o.official_source_url, o.availability_status,
                                   l.category_id, o.verification_status
                            FROM opportunities o JOIN opportunity_category_links l ON l.opportunity_id = o.id
-                           WHERE l.category_id = %s ORDER BY o.updated_at DESC LIMIT 200""",
+                           WHERE l.category_id = %s ORDER BY o.updated_at DESC LIMIT 500""",
                         (category,),
                     )
                 else:
@@ -2839,7 +2839,7 @@ def list_opportunities():
                                   o.application_url, o.official_source_url, o.availability_status,
                                   l.category_id, o.verification_status
                            FROM opportunities o LEFT JOIN opportunity_category_links l ON l.opportunity_id = o.id
-                           ORDER BY o.updated_at DESC LIMIT 200"""
+                           ORDER BY o.updated_at DESC LIMIT 500"""
                     )
                 opportunities = cur.fetchall()
                 ids = [row["id"] for row in opportunities]

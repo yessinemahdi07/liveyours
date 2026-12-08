@@ -392,6 +392,7 @@ class OpportunityApiBoundaryTests(unittest.TestCase):
         self.assertEqual(response.json["opportunities"][0]["location_city"], "Paris")
         self.assertEqual(response.json["opportunities"][0]["location_latitude"], 48.8566)
         self.assertEqual(response.json["opportunities"][0]["location_longitude"], 2.3522)
+        self.assertIn("LIMIT 500", cursor.execute.call_args_list[0].args[0])
 
     def test_cross_origin_ingestion_is_rejected_before_database_access(self):
         self.authenticated()
